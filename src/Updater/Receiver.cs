@@ -19,7 +19,7 @@ public sealed record PreflightResult(Guid OperationId, string Destination, strin
 
 public static class Receiver
 {
-    private sealed class ReadSet : IDisposable
+    internal sealed class ReadSet : IDisposable
     {
         private readonly List<FileStream> streams = [];
 
@@ -38,13 +38,43 @@ public static class Receiver
 
     public static PreflightResult Check(string policyPath, string inbox, TimeProvider? clock = null)
     {
-        var time = clock ?? TimeProvider.System;
+        using var files = new ReadSet();
+        return CheckHeld(policyPath, inbox, clock ?? TimeProvider.System, files);
+    }
+
+    internal static void CheckNames(string root, bool distribution)
+    {
+        Practice.RequireLocal(root);
+        static void Match(string folder, HashSet<string> allowed)
+        {
+            var actual = Directory.EnumerateFileSystemEntries(folder).Take(allowed.Count + 1)
+                .Select(Path.GetFileName).ToArray();
+            Wire.Require(actual.Length == allowed.Count && actual.All(n => n != null && allowed.Contains(n)),
+                "Missing or unexpected delivery entry.");
+        }
+        var expected = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "baseline.json", "candidate.json", "desktop.bin", "installer.bin", "service.zip",
+            "evidence.json", "approval.p7m", "receipts"
+        };
+        string At(string name) => Path.Combine(root, name);
+        if (distribution || File.Exists(At("distribution.p7m")) || File.Exists(At("setup.bin")))
+            expected.UnionWith(["stable.json", "setup.bin", "distribution.p7m"]);
+        else if (File.Exists(At("stable.json"))) expected.Add("stable.json");
+        Match(root, expected);
+        var receipts = At("receipts");
+        Wire.Require(Directory.Exists(receipts) && !File.GetAttributes(receipts).HasFlag(FileAttributes.ReparsePoint),
+            "Expected a regular receipts folder.");
+        Match(receipts, Evidence.Required.Select(x => x + ".bin").ToHashSet(StringComparer.Ordinal));
+    }
+
+    internal static PreflightResult CheckHeld(string policyPath, string inbox, TimeProvider time, ReadSet files)
+    {
         var started = time.GetUtcNow();
         var delivery = Path.GetFullPath(inbox);
         Practice.RequireLocal(delivery);
         var local = Path.GetFullPath(policyPath);
         OutsideDelivery(delivery, local);
-        using var files = new ReadSet();
         files.Hold(local, 262144);
         var original = Artifacts.Read(local);
         var policy = Wire.Read<ReceiverPolicy>(original);
@@ -67,6 +97,7 @@ public static class Receiver
         files.Hold(Path.Combine(delivery, "service.zip"), 4L << 30);
         var initial = Artifacts.Read(authorization);
         var selected = Selection.Check(delivery, trust, Approval.Connected, started);
+        CheckNames(delivery, false);
         var approval = selected.Approval;
         Wire.Require(approval.BaselineSha256 == Wire.Digest(accepted) && stable == selected.Before,
             "The receiver's retained stable record differs from the approved baseline.");
@@ -89,6 +120,7 @@ public static class Receiver
             Wire.Require(Wire.Digest(Artifacts.Read(Path.Combine(delivery, name))) == hash,
                 "Selection changed during preflight.");
 
+        CheckNames(delivery, false);
         var finished = time.GetUtcNow();
         Wire.Require(finished >= started && finished < approval.LatestStart, "No time remains before recovery and observation.");
         approval.Check(Approval.Connected, policy.Destination, finished);
@@ -98,7 +130,7 @@ public static class Receiver
             selected.Members, selected.Evidence.Receipts.Count, finished, approval.LatestStart, approval.EndUtc);
     }
 
-    private static void OutsideDelivery(string delivery, string file)
+    internal static void OutsideDelivery(string delivery, string file)
     {
         Practice.RequireLocal(Path.GetDirectoryName(file) ?? throw new InvalidDataException("Local file required."));
         var path = Path.GetRelativePath(delivery, file);

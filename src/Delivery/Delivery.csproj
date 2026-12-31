@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Companion.Delivery</AssemblyName>
+    <RootNamespace>Companion.Delivery</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Companion.Dispatch" />
+    <ProjectReference Include="../Protocol/Protocol.csproj" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+  </ItemGroup>
+</Project>

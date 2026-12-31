@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Companion.Dispatch</AssemblyName>
+    <RootNamespace>Companion.Dispatch</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Protocol/Protocol.csproj" />
+    <ProjectReference Include="../Updater/Updater.csproj" />
+    <ProjectReference Include="../Delivery/Delivery.csproj" />
+    <InternalsVisibleTo Include="Tests" />
+  </ItemGroup>
+</Project>

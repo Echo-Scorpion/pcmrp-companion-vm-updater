@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="src/Delivery/Delivery.csproj" />
+  <Project Path="src/Dispatch/Dispatch.csproj" />
   <Project Path="src/Protocol/Protocol.csproj" />
   <Project Path="tests/Tests.csproj" />
   <Project Path="src/Windows/Windows.csproj" />

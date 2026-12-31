@@ -9,6 +9,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
     <ProjectReference Include="../src/Protocol/Protocol.csproj" />
     <ProjectReference Include="../src/Updater/Updater.csproj" />
+    <ProjectReference Include="../src/Delivery/Delivery.csproj" />
+    <ProjectReference Include="../src/Dispatch/Dispatch.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>
