@@ -24,7 +24,7 @@ Use retained local files only. Never open an unsolicited profile. This is a loca
 
 ## Handoff folder
 
-The proposed inbox has fixed leaf names. No scripts, execution arguments, caller-controlled paths or trust settings belong in an inbox. The receiving operator supplies a separate trusted policy. Publisher and operator have distinct certificates.
+The inbox has fixed leaf names. No scripts, execution arguments, caller-controlled paths or trust settings belong in an inbox. The receiving operator supplies a separate trusted policy. Publisher and operator have distinct certificates.
 
 | File | Meaning |
 | --- | --- |
@@ -34,11 +34,11 @@ The proposed inbox has fixed leaf names. No scripts, execution arguments, caller
 | evidence.json | Evidence index binding the client pair, route, reviewed manifest, revisions and receipt fingerprints |
 | receipts/&lt;check&gt;.bin | Connected preflight only. Original bytes of each supporting receipt referenced by the signed evidence index. |
 | approval.p7m | Attached CMS approval over the exact approval JSON, written last |
-| stable.json | Practice fixture only, compared against the candidate before publishing to the disposable target |
+| stable.json | Required for practice and for the signed distribution supplement. Its selected payloads must match the candidate. |
 
 The authorization record contains the scope, operation ID, destination, recovery owner, SHA-256 of the baseline, candidate and evidence records, UTC approval and expiration times and minutes reserved for recovery and observation. The time window must be current and fit within 24 hours. The exact record types and required proof names are in [Approval.cs](../src/Protocol/Approval.cs).
 
-The practice scope is `companion-practice-v1`. Fixtures use ephemeral test identities. Only the generated isolated practice folder accepts mutations. The distinct `companion-connected-v1` scope supports read-only preflight. An evidence index binds references and does not independently prove that Windows acceptance happened. Operational review still needs the actual supporting records, an authenticated operator, current target state and revocation checks. Neither mode authorizes production changes.
+The practice scope is `companion-practice-v1`. Fixtures use ephemeral test identities. Practice can change only the generated isolated folder. The distinct `companion-connected-v1` scope supports read-only preflight. An evidence index binds references and does not independently prove that Windows acceptance happened. Operational review still needs the actual supporting records, an authenticated operator, current target state and revocation checks. Neither file check establishes production authority.
 
 ## Receiver policy
 
@@ -62,10 +62,28 @@ Use an immutable receiver-owned folder for review. Windows preflight keeps read 
 
 The optional `previousService` object in the private review profile contains `archive` (a path to the prior service ZIP) and `reviewedManifestSha256` (its independently reviewed manifest hash). Both records must verify under the selected publisher. The inspector validates the archives and every file without extraction. It reports retained, added, replaced and removed file counts and compares the build and runtime lock hashes. A missing or changed lock requires review. Matching locks alone do not establish a supported upgrade. Without this object, the comparison is unavailable.
 
+## Signed distribution supplement
+
+An approval alone permits file preflight only. A connected delivery adds three files to the v1 inbox. `stable.json` is the signed stable envelope for the same candidate payloads. `setup.bin` is the exact shared workstation installer, which can include more than the desktop installer. `distribution.p7m` is a second attached CMS signature by the pinned approval identity. It binds the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `scope`, `operationId` | The separate scope `companion-distribution-v1` and the same operation ID as the connected approval |
+| `approvalSha256`, `decisionSha256` | Hash of the attached approval bytes and the fingerprint reviewed by the operator |
+| `stableSha256`, `setupSha256`, `setupBytes` | Exact final envelope and shared setup, limited to 2 GiB |
+| `targetSha256`, `procedureSha256` | Two distinct hashes of the receiver's own destination configuration and reviewed procedure descriptor |
+| `expectedMinutes`, `deadlineUtc` | Measured forward budget and absolute UTC finish deadline, at most an hour after approval |
+
+The latest permitted start is **strictly before** the deadline minus the forward, recovery and observation budgets. Check this both before and after reading large files. The deadline cannot exceed the signed window. A receipt never resets either clock. The receiver also checks the operator's receipt index, every corresponding file and the final payload selection. Changed services need the reviewed route. Unchanged services stay pinned.
+
+Keep the receiver policy, current record, destination and procedure outside the delivery. The operator records their trusted identities independently. A procedure fingerprint identifies reviewed installed behavior. The delivery cannot supply commands, trust settings or executable procedures. Keep all files and evidence on protected local storage. Verify the actual target, backup, live clients and recovery separately. A `DistributionPreflightOnly` result cannot establish any of those facts.
+
+The operator tool and the VM updater each describe their host boundary in their own README.
+
 ## Compatibility
 
 Both projects ship a copy of the same protocol source for standalone builds. Before accepting a change, compare the protocol files and cross-test an exercise created by the release console with the VM command line. If the shape changes, introduce a new scope version. Keep old and new desktop checks separate. A signed stable record may differ by channel only in its payload and must preserve all selected artifact fingerprints and installer size.
 
 ## Current limits
 
-Practice assumes the operator has exclusive control of a fresh local folder. The fixture marker and receipt journal are local files and have no independent authority. Never place these folders in a public checkout or a location writable by unrelated users. The worker never requests an administrator token. Real service activation, database procedures, signing, automatic installation and publication require a separately reviewed site integration.
+Practice assumes the operator has exclusive control of a fresh local folder. The fixture marker and receipt journal are local files and have no independent authority. Never place these folders in a public checkout or a location writable by unrelated users. The worker never requests an administrator token. The operator console can sign a connected order on Windows. Activating a real service, running a database procedure, updating workstations and publishing still require a separately reviewed site integration.

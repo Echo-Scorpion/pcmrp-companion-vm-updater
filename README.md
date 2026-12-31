@@ -4,7 +4,7 @@
 
 A .NET 10 release coordinator for the [Companion Releases desktop tool](https://github.com/Echo-Scorpion/pcmrp-companion-releases). It verifies the files selected for a release, records intent before each change and distinguishes a clean hold from a partially delivered update.
 
-**Development preview.** The coordinator can change only an isolated exercise. The separate Windows receiver verifies a retained signed stable record and checks incoming handoffs on demand. Its only output is a local status receipt. It has no network listener, script runner, deployment capability or publishing credential.
+**Development preview.** Try the file-based rehearsal below. The Windows receiver performs offline checks. A separate Windows reader can verify an existing SharePoint installer using a dedicated machine identity. No shipped command deploys an order. The dispatch library requires a reviewed site host for backup, service changes, publication and workstation checks.
 
 ## Try an isolated upgrade
 
@@ -49,6 +49,10 @@ dotnet run --project src/Updater -- preflight $trustedPolicy $incomingFolder
 ```
 
 See the [protocol and profile example](docs/protocol.md). The [receiver policy](docs/protocol.md#receiver-policy) and retained stable record stay outside the delivery. Preflight checks that record, both signatures, the three candidate files, all 17 supporting receipts and the time reserved for recovery and observation. A successful command returns `PreflightOnly`. The operator must still verify the substance of each observation and the live starting state. No preflight outcome advances a job. Exit codes are 0 for a successful command, 1 for rejected input or processing error, 2 for usage and 3 for a run that did not verify.
+
+## Review an order and inspect interruptions
+
+See [VM delivery and recovery](docs/delivery.md) for the signed distribution check, Windows connection probe, integration contract and read-only incident report. The transfer and interruption tests use fictional data. Neither a successful preflight nor a folder read establishes readiness to release.
 
 ## Windows hosts
 
