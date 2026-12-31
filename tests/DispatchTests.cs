@@ -38,7 +38,22 @@ public sealed partial class DistributionTests
                 File.WriteAllText(Path.Combine(journal, "stop"), "stop");
             if (fault == "unknownActivation" && step is SiteStep.Activate or SiteStep.SettleActivation)
                 throw new IOException("unknown");
-            gate();
+            if (step == SiteStep.NewClient && fault is "lateStart" or "multiStep" or "lateFinish")
+                throw new IOException("needs recovery");
+            if (step == SiteStep.Recover && fault is "lateStart" or "multiStep" or "lateFinish")
+                time.Now = selection.Approval.ApprovedUtc.AddMinutes(fault == "lateStart" ? 50 : 49);
+            if (step == SiteStep.PublishFeed && fault == "missingGateThenThrow")
+            {
+                CommitCrossed = true;
+                throw new IOException("write result lost");
+            }
+            if (!(step == SiteStep.PublishFeed && fault == "missingGate")) gate();
+            if (step == SiteStep.Recover && fault is "multiStep" or "lateFinish")
+            {
+                time.Now = selection.Approval.ApprovedUtc.AddMinutes(fault == "lateFinish" ? 60 : 50);
+                gate();
+                Steps.Add("SecondRestoreWrite");
+            }
             if (step == SiteStep.PublishFeed) CommitCrossed = true;
             if (fault == action || (fault == "failedRecovery" && step is SiteStep.NewClient or SiteStep.ProtectLaterWrites))
                 throw new IOException("fictional fault - should stay private");
@@ -108,7 +123,12 @@ public sealed partial class DistributionTests
     [InlineData("wrongIdentity", "Recovered")]
     [InlineData("late", "Recovered")]
     [InlineData("lateProtection", "NeedsReview")]
-    [InlineData("stopBeforeCommit", "Partial")]
+    [InlineData("stopBeforeCommit", "Recovered")]
+    [InlineData("missingGate", "Partial")]
+    [InlineData("missingGateThenThrow", "Partial")]
+    [InlineData("multiStep", "Recovered")]
+    [InlineData("lateStart", "NeedsReview")]
+    [InlineData("lateFinish", "NeedsReview")]
     [InlineData("unknownActivation", "NeedsReview")]
     [InlineData("changedBeforeFeed", "Recovered")]
     [InlineData("RecheckBaseline", "Held")]
@@ -145,9 +165,11 @@ public sealed partial class DistributionTests
             Assert.Equal(["Baseline", "ReadOldSetup", "FreshBackup", "RecheckBaseline", "Activate", "Health", "OldClient", "NewClient",
                 "PublishFeed", "VerifyFeed", "DownloadInstaller", "Setup", "Workstation", "Observe"], site.Steps);
         if (expected == "Recovered")
-            Assert.Equal(["ProtectLaterWrites", "Recover", "VerifyRecovery", "ReopenSavedWork"], site.Steps.TakeLast(4));
+            Assert.Equal(["ProtectLaterWrites", "Recover", "VerifyRecovery", "ReopenSavedWork"], site.Steps.Where(x => x != "SecondRestoreWrite").TakeLast(4));
         if (expected == "Partial") Assert.DoesNotContain("Recover", site.Steps);
-        if (expected != "Partial" && expected != "Verified") Assert.DoesNotContain("PublishFeed", site.Steps);
+        if (expected != "Partial" && expected != "Verified") Assert.False(site.CommitCrossed);
+        if (fault == "multiStep") Assert.Contains("SecondRestoreWrite", site.Steps);
+        if (fault == "lateFinish") Assert.DoesNotContain("SecondRestoreWrite", site.Steps);
         Assert.False(site.Exclusive);
         if (fault == "stopBeforeCommit") Assert.False(site.CommitCrossed);
         if (fault is "unknownActivation" or "lateProtection") Assert.DoesNotContain("Recover", site.Steps);
@@ -174,6 +196,42 @@ public sealed partial class DistributionTests
             site, clock, _ => new Channel(site, clock, "none"), default));
         Assert.Empty(site.Steps);
         Assert.Empty(Directory.GetFiles(journal));
+    }
+
+    [Fact]
+    public async Task AConcurrentClaimCannotLeaveAnActiveMarkerOnReplay()
+    {
+        var journal = Directory.CreateDirectory(Path.Combine(root, "journal")).FullName;
+        var clock = new ManualTime(time);
+        var site = new Site(clock, seal.ProcedureSha256, "none", journal);
+        var paths = new DispatchPaths(policy, target, procedure, bundle, journal);
+        Task<DispatchReceipt> Run() => ReleaseDispatcher.RunAsync(paths, site, clock,
+            _ => new Channel(site, clock, "none"), default);
+        using (File.Open(Path.Combine(journal, "claim.guard"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            await Assert.ThrowsAsync<IOException>(Run);
+        Assert.Empty(site.Steps);
+        Assert.False(File.Exists(Path.Combine(journal, "active.json")));
+        Assert.True((await Run()).WithinHour);
+        await Assert.ThrowsAsync<InvalidDataException>(Run);
+        Assert.False(File.Exists(Path.Combine(journal, "active.json")));
+    }
+
+    [Fact]
+    public async Task LosingOnlyTheLastFeedIntentCannotHideAPartialResult()
+    {
+        using var same = new DistributionTests(false, false);
+        var journal = Directory.CreateDirectory(Path.Combine(same.root, "journal")).FullName;
+        var clock = new ManualTime(same.time);
+        var site = new Site(clock, same.seal.ProcedureSha256, "PublishFeed", journal);
+        var receipt = await ReleaseDispatcher.RunAsync(
+            new DispatchPaths(same.policy, same.target, same.procedure, same.bundle, journal),
+            site, clock, _ => new Channel(site, clock, "none"), default);
+        Assert.Equal("Partial", receipt.Status);
+        var op = Path.Combine(journal, receipt.OperationId.ToString("N"));
+        Assert.Equal("PublicationUncertain", Companion.Updater.Incident.Inspect(journal).Status);
+        File.Delete(Directory.GetFiles(op, "???.json").Order(StringComparer.Ordinal).Last());
+        Assert.Throws<InvalidDataException>(() => Companion.Updater.Incident.Inspect(journal));
+        Assert.True(File.Exists(Path.Combine(journal, "active.json")));
     }
 
     [Fact]

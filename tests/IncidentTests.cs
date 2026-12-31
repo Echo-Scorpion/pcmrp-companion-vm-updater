@@ -20,8 +20,13 @@ public sealed class IncidentTests : IDisposable
     {
         var path = Path.Combine(op, index.ToString("D3"));
         if (bytes != null) File.WriteAllBytes(path + ".bin", bytes);
-        File.WriteAllBytes(path + ".json", Wire.Write(new { action, state, utc = DateTimeOffset.UtcNow,
-            proof = bytes == null ? null : Wire.Digest(bytes) }));
+        var record = Wire.Write(new { action, state, utc = DateTimeOffset.UtcNow,
+            proof = bytes == null ? null : Wire.Digest(bytes) });
+        File.WriteAllBytes(path + ".json", record);
+        var progress = Path.Combine(op, "progress.json");
+        var cursor = index == 1 ? JournalProgress.Start(File.ReadAllBytes(Path.Combine(op, "claim.json")))
+            : Wire.Read<JournalProgress>(File.ReadAllBytes(progress));
+        File.WriteAllBytes(progress, Wire.Write(cursor.Append(record)));
     }
 
     [Theory]
@@ -49,6 +54,12 @@ public sealed class IncidentTests : IDisposable
 
     [Theory]
     [InlineData("lostReceipt")]
+    [InlineData("truncatedTail")]
+    [InlineData("lostProgress")]
+    [InlineData("orphanProof")]
+    [InlineData("badResult")]
+    [InlineData("changedAction")]
+    [InlineData("interruptedCheckpoint")]
     [InlineData("badProof")]
     [InlineData("wrongClaim")]
     [InlineData("partialWrite")]
@@ -59,6 +70,15 @@ public sealed class IncidentTests : IDisposable
         Record(3, "PublishFeed", "Intent");
         switch (fault)
         {
+            case "truncatedTail": File.Delete(Path.Combine(op, "003.json")); break;
+            case "lostProgress": File.Delete(Path.Combine(op, "progress.json")); break;
+            case "orphanProof": File.WriteAllBytes(Path.Combine(op, "004.bin"), [1]); break;
+            case "changedAction":
+                var last = Path.Combine(op, "003.json");
+                File.WriteAllText(last, File.ReadAllText(last).Replace("PublishFeed", "Health"));
+                break;
+            case "interruptedCheckpoint": File.WriteAllText(Path.Combine(op, "progress.next"), "{}"); break;
+            case "badResult": File.WriteAllText(Path.Combine(op, "result.json"), "{}"); break;
             case "lostReceipt": File.Delete(Path.Combine(op, "001.json")); break;
             case "badProof": File.WriteAllBytes(Path.Combine(op, "002.bin"), [8]); break;
             case "wrongClaim": File.WriteAllText(Path.Combine(op, "claim.json"), "{}"); break;

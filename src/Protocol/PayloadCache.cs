@@ -10,18 +10,41 @@ public sealed record CacheReport(string Version, string BaselineSha256, string C
 
 public static class PayloadCache
 {
+    public static IReadOnlyDictionary<string, long> Limits { get; } =
+        new Dictionary<string, long>(StringComparer.Ordinal)
+        {
+            ["baseline.json"] = 65536, ["candidate.json"] = 65536, ["stable.json"] = 65536,
+            ["installer.bin"] = Release.InstallerLimit, ["desktop.bin"] = Release.InstallerLimit,
+            ["service.zip"] = 4L << 30, ["setup.bin"] = DeliverySeal.SetupLimit
+        }.AsReadOnly();
+
+    public static IEnumerable<(string Name, string Source, long Limit)> Sources(
+        ReviewInput input, string stable, string setup)
+    {
+        foreach (var (name, limit) in Limits)
+        {
+            var path = name switch
+            {
+                "baseline.json" => input.Baseline,
+                "candidate.json" => input.Candidate,
+                "stable.json" => stable,
+                "installer.bin" => input.Artifacts.Installer,
+                "desktop.bin" => input.Artifacts.Executable,
+                "service.zip" => input.Artifacts.Backend,
+                "setup.bin" => setup,
+                _ => throw new InvalidDataException("Unknown payload.")
+            };
+            yield return (name, path, limit);
+        }
+    }
+
     // The cache never includes an order, authorization, instruction file or recipient-controlled paths.
     public static CacheReport Verify(string directory, string publisher, string manifest, string baselineHash,
         string candidateHash, string stableHash, string setupHash)
     {
         var root = Path.GetFullPath(directory);
         Practice.RequireLocal(root);
-        var expected = new Dictionary<string, long>(StringComparer.Ordinal)
-        {
-            ["baseline.json"] = 65536, ["candidate.json"] = 65536, ["stable.json"] = 65536,
-            ["installer.bin"] = Release.InstallerLimit, ["desktop.bin"] = Release.InstallerLimit,
-            ["service.zip"] = 4L << 30, ["setup.bin"] = DeliverySeal.SetupLimit
-        };
+        var expected = Limits;
         void CheckList()
         {
             var actual = Directory.EnumerateFileSystemEntries(root).Take(expected.Count + 1)

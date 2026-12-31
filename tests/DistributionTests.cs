@@ -3,6 +3,7 @@ using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using Companion.Protocol;
 using Companion.Updater;
+using Companion.Dispatch;
 
 public sealed partial class DistributionTests : IDisposable
 {
@@ -68,6 +69,52 @@ public sealed partial class DistributionTests : IDisposable
             Wire.Digest(Artifacts.Read(Path.Combine(bundle, "stable.json"))), Wire.Digest(setup), setup.Length,
             Wire.Digest(Artifacts.Read(target)), Wire.Digest(Artifacts.Read(procedure)), 15, approval.EndUtc);
         File.WriteAllBytes(Path.Combine(bundle, "distribution.p7m"), Sign(Wire.Write(seal)));
+    }
+
+    [Theory]
+    [InlineData("settings.json")]
+    [InlineData("receipts/extra.bin")]
+    [InlineData("launch.cmd")]
+    public async Task NeitherPreflightNorDispatchAcceptsExtraFiles(string path)
+    {
+        File.WriteAllText(Path.Combine(bundle, path), "unexpected");
+        Assert.Throws<InvalidDataException>(() => Receiver.Check(policy, bundle));
+        Assert.Throws<InvalidDataException>(() => Distribution.Check(policy, target, procedure, bundle));
+        var journal = Directory.CreateDirectory(Path.Combine(root, "journal")).FullName;
+        var clock = new ManualTime(time);
+        var site = new Site(clock, seal.ProcedureSha256, "none", journal);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ReleaseDispatcher.RunAsync(
+            new DispatchPaths(policy, target, procedure, bundle, journal), site, clock,
+            _ => new Channel(site, clock, "none"), default));
+        Assert.Empty(site.Steps);
+        Assert.Empty(Directory.GetFiles(journal));
+    }
+
+    private sealed class EndClock(DateTimeOffset instant, Action last) : TimeProvider
+    {
+        private int calls;
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (++calls == 4) last();
+            return instant;
+        }
+    }
+
+    [Fact]
+    public void DistributionRetainsProofsDuringTheSetupCheck()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        bool observed = false;
+        string[] inputs = [Path.Combine(root, "retained.json"), Path.Combine(bundle, "service.zip"),
+            Path.Combine(bundle, "receipts", "newNativeSignIn.bin")];
+        Distribution.Check(policy, target, procedure, bundle, new EndClock(time, () =>
+        {
+            observed = true;
+            foreach (string path in inputs)
+                Assert.Throws<IOException>(() => File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite).Dispose());
+        }));
+        Assert.True(observed);
+        foreach (string path in inputs) File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite).Dispose();
     }
 
     [Fact]

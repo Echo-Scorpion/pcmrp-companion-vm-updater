@@ -31,12 +31,9 @@ internal sealed class RunFiles : IDisposable
         Hold(paths.Procedure, 262144);
         var policy = Wire.Read<ReceiverPolicy>(Artifacts.Read(paths.Policy));
         Hold(Path.GetFullPath(policy.CurrentRecord, Path.GetDirectoryName(Path.GetFullPath(paths.Policy))!), 65536);
-        foreach (var name in new[] { "baseline.json", "candidate.json", "stable.json", "approval.p7m",
-            "distribution.p7m", "evidence.json" }) Hold(Here(name), 262144);
-        Hold(Here("installer.bin"), Release.InstallerLimit);
-        Hold(Here("desktop.bin"), Release.InstallerLimit);
-        Hold(Here("service.zip"), 4L << 30);
-        var setup = Hold(Here("setup.bin"), DeliverySeal.SetupLimit);
+        foreach (var name in new[] { "approval.p7m", "distribution.p7m", "evidence.json" }) Hold(Here(name), 262144);
+        var payloads = PayloadCache.Limits.ToDictionary(p => p.Key, p => Hold(Here(p.Key), p.Value));
+        var setup = payloads["setup.bin"];
         foreach (var name in Evidence.Required) Hold(Here(Path.Combine("receipts", name + ".bin")), 16L << 20);
         var order = Distribution.Check(paths.Policy, paths.Target, paths.Procedure, delivery, time);
         var signed = Artifacts.Read(Here("approval.p7m"));
@@ -64,7 +61,8 @@ internal sealed class RunJournal
     private readonly string active;
     private readonly string operation;
     private readonly byte[] claim;
-    private int index;
+    private JournalProgress cursor;
+    private readonly string checkpoint;
 
     internal RunJournal(DispatchPaths paths, SiteSelection selected)
     {
@@ -84,12 +82,20 @@ internal sealed class RunJournal
         claim = Wire.Write(new { selected.Approval.OperationId, selected.Order.ApprovalSha256,
             selected.Order.DistributionSha256, selected.Order.Destination, selected.Order.DeadlineUtc });
         RequireClear();
+        // Serialize the replay check with durable claim creation. A delayed duplicate
+        // must not recreate active.json after the original claim has been closed.
+        using var guard = File.Open(Path.Combine(root, "claim.guard"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None);
+        RequireClear();
         // An unfinished claim remains in place across restarts or a failed journal write.
         Wire.Require(!Directory.Exists(operation) && !File.Exists(operation), "This order was already claimed.");
         Write(active, claim);
         Directory.CreateDirectory(operation);
         Wire.Require(!File.GetAttributes(operation).HasFlag(FileAttributes.ReparsePoint), "Invalid operation root.");
         Write(Path.Combine(operation, "claim.json"), claim);
+        cursor = JournalProgress.Start(claim);
+        checkpoint = Path.Combine(operation, "progress.json");
+        Write(checkpoint, Wire.Write(cursor));
     }
 
     internal void RequireClear()
@@ -102,22 +108,35 @@ internal sealed class RunJournal
     internal void VerifyClaim()
     {
         Wire.Require(Artifacts.Read(active).SequenceEqual(claim)
-            && !File.GetAttributes(operation).HasFlag(FileAttributes.ReparsePoint), "Lost release claim.");
+            && !File.GetAttributes(operation).HasFlag(FileAttributes.ReparsePoint)
+            && Artifacts.Read(Path.Combine(operation, "claim.json")).SequenceEqual(claim)
+            && Wire.Read<JournalProgress>(Artifacts.Read(checkpoint, 8192)) == cursor, "Lost release claim.");
     }
 
     internal void Record(string action, string state, DateTimeOffset utc, byte[]? evidence = null)
     {
         VerifyClaim();
-        var key = (++index).ToString("D3", System.Globalization.CultureInfo.InvariantCulture);
+        var key = (cursor.Entries + 1).ToString("D3", System.Globalization.CultureInfo.InvariantCulture);
         if (evidence != null) Write(Path.Combine(operation, key + ".bin"), evidence);
         var value = Wire.Write(new { action, state, utc, proof = evidence == null ? null : Wire.Digest(evidence) });
         Write(Path.Combine(operation, key + ".json"), value);
+        Advance(cursor.Append(value));
+    }
+
+    private void Advance(JournalProgress next)
+    {
+        var pending = Path.Combine(operation, "progress.next");
+        Write(pending, Wire.Write(next));
+        File.Move(pending, checkpoint, overwrite: true);
+        cursor = next;
     }
 
     internal DispatchReceipt Finish(DispatchReceipt result)
     {
         VerifyClaim();
-        Write(Path.Combine(operation, "result.json"), Wire.Write(result));
+        var bytes = Wire.Write(result);
+        Write(Path.Combine(operation, "result.json"), bytes);
+        Advance(cursor with { ResultSha256 = Wire.Digest(bytes) });
         if (result.Status is "Held" or "Recovered" or "Verified")
             File.Move(active, Path.Combine(operation, "closed.json"));
         return result;

@@ -41,7 +41,11 @@ The separate `Companion.Dispatch` library takes a trusted installed implementati
 3. Conditionally publish the signed feed and verify its bytes and the downloaded installer. The library requests a [deferred upload session](https://learn.microsoft.com/en-us/graph/api/driveitem-createuploadsession?view=graph-rest-1.0) for the retained item with its original tag. It sends sequential 10 MiB fragments, rechecks the old tag, requests explicit completion and verifies fresh metadata and the full download. Require exclusive writer access. Verify deferred responses, permissions and concurrency behavior separately before enabling a host. The tests use fictional HTTP responses.
 4. Verify a workstation and monitor for the full observation period. Include transfer time, service work, rollback and observation in the approved budget. Keep all operational receipts private.
 
+The receiver rejects unlisted files in the release folder and in `receipts`. The distribution check holds read handles for the complete selection, retained baseline and receipts until it finishes. Protect both folders from other writers throughout the run.
+
 A journal `stop` marker blocks forward work at the next gate. Before publication the adapter must settle uncertain activation, preserve later writes and retain enough time to restore, verify and reopen saved work. A failure to prove those steps leaves `NeedsReview`. Once a feed might have changed, the result is `Partial` on failure. The host records possible visibility before the final upload fragment. It can perform a bounded readback but cannot automatically retry.
+
+The first successful adapter check immediately before the feed write marks possible visibility. A stop at that check permits recovery before publication. A recorded intent alone still requires inspection after a crash. Check the entire recovery reserve immediately before the first restore write. Subsequent restore actions consume that reserve and must finish before the absolute deadline.
 
 ## Inspect an interruption
 
@@ -57,5 +61,7 @@ dotnet run --project src/Updater -c Release --no-build -- incident $journal
 | ServiceUncertain | Verify service ownership, active version, data and later writes. |
 | PublicationUncertain | Read the feed, downloadable installer, shared setup and workstation state. Some clients may already have updated. |
 | Missing or damaged history | Treat all effects as unknown. Preserve evidence for the recovery owner. |
+
+A short exclusive lock on `claim.guard` serializes the replay check and the initial claim. Each operation stores a separate `progress.json` with the expected event count, a digest chain starting at the claim, and the digest of the final result when available. A missing checkpoint, lost tail, orphan proof, interrupted checkpoint write or inconsistent result makes the history unusable. Retain these files together in a protected journal.
 
 The report summarizes recorded intent only. It cannot establish current state, unlock a claim, retry, deploy or authorize a disconnect. Keep interrupted and partial claims until the recovery owner reconciles every effect.

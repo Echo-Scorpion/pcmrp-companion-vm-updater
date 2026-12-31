@@ -79,15 +79,39 @@ public static class ReleaseDispatcher
             journal.Record(action, "Intent", begin);
             using var stop = Deadline(until, recovering);
             if (step == SiteStep.Activate) activationAttempted = true;
-            if (step == SiteStep.PublishFeed) mayBeVisible = true;
+            bool admitted = false;
+            Exception? denied = null;
             void BeforeEffect()
             {
-                stop.Token.ThrowIfCancellationRequested();
-                Gate(step == SiteStep.Recover ? order.DeadlineUtc - recovery : until, recovering);
+                try
+                {
+                    stop.Token.ThrowIfCancellationRequested();
+                    // The first restore write needs the full reserve. Later recovery steps spend it.
+                    Gate(step == SiteStep.Recover && !admitted ? order.DeadlineUtc - recovery : until, recovering);
+                }
+                catch (Exception failure) when (step == SiteStep.PublishFeed && !admitted)
+                {
+                    denied = failure;
+                    throw;
+                }
+                admitted = true;
             }
-            BeforeEffect();
             var mark = time.GetTimestamp();
-            var result = await site.ExecuteAsync(step, job, BeforeEffect, stop.Token);
+            // Only a refusal from the gate itself establishes that an attempted publication
+            // stopped before its first write. An adapter error can mean a lost acknowledgement.
+            if (step == SiteStep.PublishFeed) mayBeVisible = true;
+            SiteResult result;
+            try { result = await site.ExecuteAsync(step, job, BeforeEffect, stop.Token); }
+            catch (Exception failure) when (!admitted && ReferenceEquals(failure, denied))
+            {
+                mayBeVisible = false;
+                throw;
+            }
+            if (!admitted && step is SiteStep.Activate or SiteStep.PublishFeed or SiteStep.Recover)
+            {
+                // A reported write without the required check cannot be trusted or retried.
+                throw new InvalidDataException("Site did not confirm the pre-write check.");
+            }
             var end = Gate(until, recovering);
             stop.Token.ThrowIfCancellationRequested();
             Wire.Require(result.OperationId == approval.OperationId && result.Step == step

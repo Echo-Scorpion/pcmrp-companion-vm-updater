@@ -51,7 +51,9 @@ public static class Distribution
         seal.RequireCanStart(approval, approvalBytes, started);
         Wire.Require(seal.TargetSha256 == Wire.Digest(target) && seal.ProcedureSha256 == Wire.Digest(procedure)
             && seal.TargetSha256 != seal.ProcedureSha256, "The local target or procedure differs from approval.");
-        var selected = Receiver.Check(policyPath, root, time);
+        Receiver.CheckNames(root, true);
+        using var inputs = new Receiver.ReadSet();
+        var selected = Receiver.CheckHeld(policyPath, root, time, inputs);
         var candidate = Read(candidateFile);
         var stable = Read(stableFile);
         var evidence = Read(evidenceFile);
@@ -64,6 +66,7 @@ public static class Distribution
             .RequirePromotion(Release.Read(stable, policy.PublisherSha256, "stable"));
         Wire.Require(setupFile.Length == seal.SetupBytes && Wire.Digest(setupFile) == seal.SetupSha256,
             "Shared Setup differs from the reviewed distribution.");
+        Receiver.CheckNames(root, true);
         var finished = time.GetUtcNow();
         Wire.Require(started <= selected.CheckedUtc && selected.CheckedUtc <= finished, "Clock moved backwards.");
         seal.RequireCanStart(approval, approvalBytes, finished);
