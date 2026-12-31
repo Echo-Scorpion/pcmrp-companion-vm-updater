@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/Protocol/Protocol.csproj" />
+  <Project Path="tests/Tests.csproj" />
+  <Project Path="src/Windows/Windows.csproj" />
+  <Project Path="src/Updater/Updater.csproj" />
+</Solution>
