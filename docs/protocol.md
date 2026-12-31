@@ -39,6 +39,10 @@ The authorization record contains the scope, operation ID, destination, recovery
 
 The practice scope is `companion-practice-v1`. Fixtures use ephemeral test identities. Only the generated isolated practice folder accepts mutations. The distinct `companion-connected-v1` scope supports read-only preflight. An evidence index binds references and does not independently prove that Windows acceptance happened. Operational review still needs the actual supporting records, an authenticated operator, current target state and revocation checks. Neither mode authorizes production changes.
 
+## Compare a retained service
+
+The optional `previousService` object in the private review profile contains `archive` (a path to the prior service ZIP) and `reviewedManifestSha256` (its independently reviewed manifest hash). Both records must verify under the selected publisher. The inspector validates the archives and every file without extraction. It reports retained, added, replaced and removed file counts and compares the build and runtime lock hashes. A missing or changed lock requires review. Matching locks alone do not establish a supported upgrade. Without this object, the comparison is unavailable.
+
 ## Compatibility
 
 Both projects ship a copy of the same protocol source for standalone builds. Before accepting a change, compare the protocol files and cross-test an exercise created by the release console with the VM command line. If the shape changes, introduce a new scope version. Keep old and new desktop checks separate. A signed stable record may differ by channel only in its payload and must preserve all selected artifact fingerprints and installer size.

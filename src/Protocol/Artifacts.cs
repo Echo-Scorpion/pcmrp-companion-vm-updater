@@ -30,19 +30,27 @@ public static class Artifacts
         return bytes;
     }
 
-    public static int Verify(Release release, ArtifactPaths paths, string reviewedManifest)
+    public static int Verify(Release release, ArtifactPaths paths, string reviewedManifest) =>
+        VerifyPair(release, paths, reviewedManifest).Files.Count;
+
+    internal static ServiceInventory VerifyPair(Release release, ArtifactPaths paths, string reviewedManifest)
     {
-        Wire.Require(Wire.Hash(reviewedManifest) && release.BackendManifestSha256 == reviewedManifest,
-            "Release differs from the independently reviewed manifest.");
         using var setup = Open(paths.Installer, Release.InstallerLimit);
         using var exe = Open(paths.Executable, Release.InstallerLimit);
-        using var backend = Open(paths.Backend, 4L << 30);
         Wire.Require(setup.Length == release.InstallerBytes && Wire.Digest(setup) == release.InstallerSha256,
             "Installer differs from the signed release.");
         Wire.Require(Wire.Digest(exe) == release.ExecutableSha256, "Desktop executable differs.");
+        return VerifyArchive(release, paths.Backend, reviewedManifest);
+    }
+
+    internal static ServiceInventory VerifyArchive(Release release, string path, string reviewedManifest)
+    {
+        Wire.Require(Wire.Hash(reviewedManifest) && release.BackendManifestSha256 == reviewedManifest,
+            "Release differs from the independently reviewed manifest.");
+        using var backend = Open(path, 4L << 30);
         Wire.Require(Wire.Digest(backend) == release.BackendSha256, "Backend archive differs.");
         backend.Position = 0;
-        return Members(backend, reviewedManifest);
+        return Inventory(backend, reviewedManifest);
     }
 
     private static bool Allowed(string? name) =>
@@ -52,7 +60,9 @@ public static class Artifacts
             && !Regex.IsMatch(p, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
 
-    public static int Members(Stream stream, string expected)
+    public static int Members(Stream stream, string expected) => Inventory(stream, expected).Files.Count;
+
+    private static ServiceInventory Inventory(Stream stream, string expected)
     {
         try
         {
@@ -69,6 +79,7 @@ public static class Artifacts
                 new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 24 });
             var files = document.RootElement.GetProperty("files");
             Wire.Require(zip.Entries.Count == files.GetArrayLength() + 1, "Unexpected archive membership.");
+            var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             long remaining = 8L << 30;
             foreach (var file in files.EnumerateArray())
@@ -83,8 +94,12 @@ public static class Artifacts
                 remaining -= size;
                 using var entry = part.Open();
                 Wire.Require(Wire.Digest(entry) == hash, "Backend member hash differs.");
+                hashes.Add(name!, hash!);
             }
-            return names.Count;
+            string? Pin(string key) =>
+                document.RootElement.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
+                    && Wire.Hash(v.GetString()) ? v.GetString() : null;
+            return new ServiceInventory(hashes, Pin("runtimeLockSha256"), Pin("buildLockSha256"));
         }
         catch (Exception e) when (e is KeyNotFoundException or JsonException or InvalidOperationException or FormatException)
         {

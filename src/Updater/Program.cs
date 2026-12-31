@@ -22,7 +22,7 @@ try
             Console.WriteLine(help);
             return 0;
         case ["inspect", var profile]:
-            output = ReviewInput.Load(profile).Inspect();
+            output = ReviewInput.InspectProfile(profile);
             break;
         case ["preflight", var trustFile, var inbox]:
             Practice.RequireLocal(inbox);
