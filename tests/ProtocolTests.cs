@@ -10,6 +10,27 @@ public sealed class ProtocolTests
         Assert.Throws<InvalidDataException>(() => Release.Read(envelope, new string('A', 64), "candidate"));
     }
 
+    [Fact]
+    public void OfflineCheckRejectsLinkedParents()
+    {
+        var home = Directory.CreateTempSubdirectory("local-profile-");
+        try
+        {
+            var target = home.CreateSubdirectory("actual");
+            File.WriteAllText(Path.Combine(target.FullName, "profile.json"), "{}");
+            var link = Path.Combine(home.FullName, "redirect");
+            try { Directory.CreateSymbolicLink(link, target.FullName); }
+            catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+            {
+                // Windows without link creation rights still checks the offline path boundary directly.
+                Assert.Throws<InvalidDataException>(() => Practice.RequireLocal(@"\\?\" + home.FullName));
+                return;
+            }
+            Assert.Throws<InvalidDataException>(() => Artifacts.Read(Path.Combine(link, "profile.json")));
+        }
+        finally { home.Delete(true); }
+    }
+
     [Theory]
     [InlineData("worker.dll", true)]
     [InlineData("../outside.dll", false)]

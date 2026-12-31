@@ -11,8 +11,7 @@ public sealed record ReviewInput(string Candidate, string Baseline, ArtifactPath
         string Resolve(string value)
         {
             var file = Path.GetFullPath(value, directory);
-            Wire.Require(!file.StartsWith(@"\\", StringComparison.Ordinal)
-                && !file.StartsWith("//", StringComparison.Ordinal), "Select local offline copies.");
+            Practice.RequireLocal(Path.GetDirectoryName(file) ?? throw new InvalidDataException("Select a local file."));
             return file;
         }
         var a = profile.Artifacts;

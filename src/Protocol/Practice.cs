@@ -78,7 +78,7 @@ public static class Practice
     {
         var full = Path.GetFullPath(root);
         Wire.Require(!full.StartsWith(@"\\", StringComparison.Ordinal) && !full.StartsWith("//", StringComparison.Ordinal),
-            "Practice requires a local folder.");
+            "Select a local folder.");
         if (OperatingSystem.IsWindows())
             Wire.Require(new DriveInfo(Path.GetPathRoot(full)!).DriveType == DriveType.Fixed,
                 "Use a fixed local drive.");

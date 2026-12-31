@@ -11,6 +11,7 @@ public static class Artifacts
     public static FileStream Open(string path, long maximum)
     {
         var file = new FileInfo(Path.GetFullPath(path));
+        Practice.RequireLocal(file.DirectoryName ?? throw new InvalidDataException("Select a local file."));
         Wire.Require(file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint),
             "Expected a regular local file.");
         for (var parent = file.Directory; parent != null; parent = parent.Parent)
