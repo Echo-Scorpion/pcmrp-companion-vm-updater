@@ -4,7 +4,7 @@
 
 A .NET 10 release coordinator for the [Companion Releases desktop tool](https://github.com/Echo-Scorpion/pcmrp-companion-releases). It verifies the files selected for a release, records intent before each change and distinguishes a clean hold from a partially delivered update.
 
-**Development preview.** The only writable target is an isolated local exercise. The read-only inspector understands existing signed PCMRP Companion releases. There is no installed production service, remote listener, script runner or publishing credential in this project.
+**Development preview.** The coordinator can change only an isolated exercise. The separate Windows receiver verifies a retained signed stable record and checks incoming handoffs on demand. Its only output is a local status receipt. It has no network listener, script runner, deployment capability or publishing credential.
 
 ## Try an isolated upgrade
 
@@ -50,9 +50,11 @@ dotnet run --project src/Updater -- preflight $trustedPolicy $incomingFolder
 
 See the [protocol and profile example](docs/protocol.md). The [receiver policy](docs/protocol.md#receiver-policy) and retained stable record stay outside the delivery. Preflight checks that record, both signatures, the three candidate files, all 17 supporting receipts and the time reserved for recovery and observation. A successful command returns `PreflightOnly`. The operator must still verify the substance of each observation and the live starting state. No preflight outcome advances a job. Exit codes are 0 for a successful command, 1 for rejected input or processing error, 2 for usage and 3 for a run that did not verify.
 
-## Windows host
+## Windows hosts
 
-On Windows, `dotnet run --project src/Windows -- --console $exercise` runs the same coordinator in foreground mode. The source includes an on-demand Windows service entry point for one controlled practice job. The repository never registers or schedules it. The console test does not qualify the Windows Service Control Manager lifecycle.
+Use `dotnet run --project src/Windows -- --console $exercise` to run the practice coordinator in the foreground. Its Windows service entry point also handles one controlled exercise.
+
+Use `./scripts/Test-Receiver.ps1` on Windows after the Release build to check the separate **read-only receiver** with a fictional baseline. See [Windows receiver operations](docs/receiver.md) for the trust files, service account boundary, refresh command and status checks. Neither test registers a service. Verify the Service Control Manager lifecycle separately on the authorized target.
 
 ## Contribution and license
 

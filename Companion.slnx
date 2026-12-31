@@ -3,4 +3,5 @@
   <Project Path="tests/Tests.csproj" />
   <Project Path="src/Windows/Windows.csproj" />
   <Project Path="src/Updater/Updater.csproj" />
+  <Project Path="src/ReceiverService/ReceiverService.csproj" />
 </Solution>

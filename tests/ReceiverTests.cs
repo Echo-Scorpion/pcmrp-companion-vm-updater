@@ -173,6 +173,53 @@ public sealed class ReceiverTests : IDisposable
         }
     }
 
+    private void PrepareHost()
+    {
+        File.Copy(current, Path.Combine(root, "baseline.json"));
+        File.WriteAllBytes(Path.Combine(root, "anchor.json"), Wire.Write(new ReceiverAnchor(
+            configuration.PublisherSha256, decision.BaselineSha256)));
+        Directory.Move(inbox, Path.Combine(root, "inbox"));
+        File.WriteAllBytes(Path.Combine(root, "policy.json"),
+            Wire.Write(configuration with { CurrentRecord = "baseline.json" }));
+    }
+
+    [Fact]
+    public void ServiceChecksOnlyTheSealedDeliveryUnderItsOwnAnchor()
+    {
+        PrepareHost();
+        var before = Inventory();
+        var result = ReceiverHost.Inspect(root);
+        Assert.Equal("PreflightOnly", result.Status);
+        Assert.Equal(decision.OperationId, result.Preflight!.OperationId);
+        Assert.False(result.DeploymentAuthorized);
+        Assert.False(result.LiveStateVerified);
+        Assert.False(result.SafeToDisconnect);
+        Assert.Equal(before, Inventory());
+    }
+
+    [Theory]
+    [InlineData("publisher")]
+    [InlineData("path")]
+    [InlineData("baseline")]
+    [InlineData("missingPolicy")]
+    [InlineData("damagedReceipt")]
+    [InlineData("missingInbox")]
+    public void BadServiceInputsFailClosedEvenAfterAnEarlierSuccess(string fault)
+    {
+        PrepareHost();
+        Assert.Equal("PreflightOnly", ReceiverHost.Inspect(root).Status);
+        var job = Path.Combine(root, "inbox");
+        var settings = Path.Combine(root, "policy.json");
+        if (fault == "publisher") File.WriteAllBytes(Path.Combine(root, "anchor.json"),
+            Wire.Write(new ReceiverAnchor(configuration.OperatorSha256, decision.BaselineSha256)));
+        if (fault == "path") File.WriteAllBytes(settings, Wire.Write(configuration));
+        if (fault == "baseline") File.AppendAllText(Path.Combine(root, "baseline.json"), " ");
+        if (fault == "missingPolicy") File.Delete(settings);
+        if (fault == "damagedReceipt") File.AppendAllText(Path.Combine(job, "receipts", "operatorReview.bin"), "!");
+        if (fault == "missingInbox") Directory.Move(job, job + "-held");
+        Assert.ThrowsAny<InvalidDataException>(() => ReceiverHost.Inspect(root));
+    }
+
     private string[] Inventory() => Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
         .OrderBy(path => path).Select(file => file + "|" + Wire.Digest(File.ReadAllBytes(file))
             + "|" + File.GetLastWriteTimeUtc(file).Ticks).ToArray();

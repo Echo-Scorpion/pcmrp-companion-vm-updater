@@ -54,3 +54,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Practice host failed' }
           $receipt = Get-Content -LiteralPath (Join-Path $path 'receipt.json') -Raw | ConvertFrom-Json
           if ($receipt.status -cne 'Verified' -or $receipt.productionAuthorized -ne $false) { throw 'Unexpected receipt' }
+      - name: Verify Windows receiver observations with fictional records
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/Test-Receiver.ps1
