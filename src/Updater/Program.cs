@@ -5,7 +5,7 @@ using Companion.Updater;
 const string help = """
     Companion VM Updater - offline verification and isolated practice
       inspect PROFILE                      verify retained signed payloads (read-only)
-      preflight TRUST INBOX                validate a connected handoff (read-only)
+      preflight POLICY INBOX               check baseline, signatures and receipts (read-only)
       new-demo NEW_FOLDER [unchanged]      create inert inputs and a disposable target
       run FOLDER [Backup|Service|Login|Setup|Workstation]
       status FOLDER                        show existing receipt without advancing
@@ -24,13 +24,8 @@ try
         case ["inspect", var profile]:
             output = ReviewInput.InspectProfile(profile);
             break;
-        case ["preflight", var trustFile, var inbox]:
-            Practice.RequireLocal(inbox);
-            var trust = Wire.Read<Trust>(Artifacts.Read(trustFile));
-            Wire.Require(trust.Destination != Practice.Destination, "Practice trust is not accepted here.");
-            var selected = Selection.Check(inbox, trust, Approval.Connected, DateTimeOffset.UtcNow);
-            output = new { selected.Approval.OperationId, selected.After.Version, selected.Members,
-                Status = "PreflightOnly", DeploymentAuthorized = false, SafeToDisconnect = false };
+        case ["preflight", var policy, var inbox]:
+            output = Receiver.Check(policy, inbox);
             break;
         case ["new-demo", var path]:
             output = new { PracticeFolder = Practice.Create(path, true) };
