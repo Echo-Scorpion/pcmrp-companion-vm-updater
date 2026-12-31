@@ -52,6 +52,8 @@ See the [protocol and profile example](docs/protocol.md). The [receiver policy](
 
 ## Review an order and inspect interruptions
 
+Use [cache-check](docs/protocol.md#prepare-the-large-files-before-approval) to verify seven inert files before the approval window. It checks the receiver's independent baseline and the selected setup fingerprint.
+
 See [VM delivery and recovery](docs/delivery.md) for the signed distribution check, Windows connection probe, integration contract and read-only incident report. The transfer and interruption tests use fictional data. Neither a successful preflight nor a folder read establishes readiness to release.
 
 ## Windows hosts

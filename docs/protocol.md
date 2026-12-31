@@ -80,6 +80,16 @@ Keep the receiver policy, current record, destination and procedure outside the 
 
 The operator tool and the VM updater each describe their host boundary in their own README.
 
+## Prepare the large files before approval
+
+Use a protected, nonserved staging folder outside the receiver inbox, application folders and publication paths. The optional cache has exactly seven regular files. It contains `baseline.json`, `candidate.json`, `stable.json`, `installer.bin`, `desktop.bin`, `service.zip` and `setup.bin`. No order, receipts or trust inputs belong there. The setup wrapper is matched by digest. Independently verify its signature, enrolled configuration and contents before selecting that digest.
+
+On Windows the operator runs `prepare-cache PLAN NEW_FOLDER` in the release console. It checks file identity independently of open qualification work. It creates no decision. Restrict local and receiving paths to your private staging roots. Never point a web server, updater or installation task at this folder.
+
+Before sending any order, use a protected transfer and have the receiver run `cache-check POLICY CACHE CANDIDATE_SHA STABLE_SHA SETUP_SHA` with hashes obtained from a separate trusted review. The first two hashes are for the signed envelopes. The third is for the entire setup wrapper. Never derive expected values from incoming files. The policy and retained baseline must be outside the cache. `PayloadsOnly` establishes no authority to sign, promote or disconnect.
+
+Once the exact selection has passed all requirements and the operator has issued a current order, compare the seven files to the signed handoff again. On any difference, stop. Supply the 17 original files under `receipts/`, followed by `evidence.json`, `distribution.p7m` and finally `approval.p7m`. Assemble outside the watched folder. Run the complete `distribution` check on the assembled folder. The signed records remain authoritative even if the cache was previously verified. A reviewed site transport must provide atomic handoff and acknowledge custody. Neither command sends files or starts the host.
+
 ## Compatibility
 
 Both projects ship a copy of the same protocol source for standalone builds. Before accepting a change, compare the protocol files and cross-test an exercise created by the release console with the VM command line. If the shape changes, introduce a new scope version. Keep old and new desktop checks separate. A signed stable record may differ by channel only in its payload and must preserve all selected artifact fingerprints and installer size.

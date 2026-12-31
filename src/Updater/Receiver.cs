@@ -98,7 +98,7 @@ public static class Receiver
             selected.Members, selected.Evidence.Receipts.Count, finished, approval.LatestStart, approval.EndUtc);
     }
 
-    private static void OutsideDelivery(string delivery, string file)
+    internal static void OutsideDelivery(string delivery, string file)
     {
         Practice.RequireLocal(Path.GetDirectoryName(file) ?? throw new InvalidDataException("Local file required."));
         var path = Path.GetRelativePath(delivery, file);

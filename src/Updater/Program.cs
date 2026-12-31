@@ -6,6 +6,7 @@ const string help = """
     Companion VM Updater - offline verification and isolated practice
       inspect PROFILE                      verify retained signed payloads (read-only)
       preflight POLICY INBOX               check baseline, signatures and receipts (read-only)
+      cache-check POLICY CACHE CANDIDATE_SHA STABLE_SHA SETUP_SHA   verify inert files only
       distribution POLICY TARGET PROCEDURE INBOX   check linked order and distribution (read-only)
       incident JOURNAL                     read an interrupted claim without retrying
       new-demo NEW_FOLDER [unchanged]      create inert inputs and a disposable target
@@ -28,6 +29,9 @@ try
             break;
         case ["preflight", var policy, var inbox]:
             output = Receiver.Check(policy, inbox);
+            break;
+        case ["cache-check", var hostPolicy, var cache, var candidateHash, var stableHash, var setupHash]:
+            output = CacheCheck.Review(hostPolicy, cache, candidateHash, stableHash, setupHash);
             break;
         case ["incident", var journal]:
             output = Incident.Inspect(journal);

@@ -36,6 +36,7 @@ public static class Distribution
         using var target = AdminFile(targetPath);
         using var procedure = AdminFile(procedurePath);
         var policy = Wire.Read<ReceiverPolicy>(Read(local));
+        Wire.Require(File.Exists(Incoming("approval.p7m")), "Missing signed approval. A cache alone is inert.");
         using var approvalFile = Artifacts.Open(Incoming("approval.p7m"), 131072);
         using var sealFile = Artifacts.Open(Incoming("distribution.p7m"), 131072);
         using var stableFile = Artifacts.Open(Incoming("stable.json"), 65536);
