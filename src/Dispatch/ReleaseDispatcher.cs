@@ -15,15 +15,41 @@ public static class ReleaseDispatcher
         return RunAsync(paths, site, TimeProvider.System, target => new GraphChannel(target), ct);
     }
 
+    // This must be awaited inside the installed VM host, never a request-scoped
+    // worker. Only the requesting session ends at custody. Local revocation,
+    // identity checks, deadlines, the maintenance lease and journal remain active.
+    [SupportedOSPlatform("windows")]
+    public static Task<DispatchReceipt> RunLocalOrderWindowsAsync(DispatchPaths paths, IReleaseSite site,
+        LocalOrder expected, CancellationToken untilCustody)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        ArgumentNullException.ThrowIfNull(expected);
+        return RunAsync(paths, site, TimeProvider.System, target => new GraphChannel(target), untilCustody, expected);
+    }
+
     internal static async Task<DispatchReceipt> RunAsync(DispatchPaths paths, IReleaseSite site, TimeProvider time,
-        Func<SetupTarget, IInstallerChannel> connect, CancellationToken ct)
+        Func<SetupTarget, IInstallerChannel> connect, CancellationToken ct, LocalOrder? expected = null,
+        Action<LocalCustody>? accepted = null, CancellationToken stopping = default)
     {
         ct.ThrowIfCancellationRequested();
+        if (expected != null)
+            foreach (var path in new[] { paths.Policy, paths.Target, paths.Procedure, paths.Inbox, paths.Journal })
+                Wire.Require(Path.IsPathFullyQualified(path), "Select fixed local VM paths for custody.");
         using var files = new RunFiles();
         var (job, target, setup) = files.Check(paths, site.ProcedureSha256, time);
         var order = job.Order;
+        if (site is StagedSiteAdapter installed) installed.CheckSelection(job);
+        if (expected != null)
+            Wire.Require(expected == new LocalOrder(order.OperationId, order.ApprovalSha256, order.DistributionSha256),
+                "Local order and reviewed distribution differ.");
         var approval = job.Approval;
         var changed = job.After.ChangesService(job.Before);
+        StagedChecks? staged = null;
+        if (order.UpgradeRoute == Evidence.Staged)
+        {
+            Wire.Require(changed && site is IStagedReleaseSite, "This service upgrade requires a staged site adapter.");
+            staged = new StagedChecks(job);
+        }
         var started = time.GetUtcNow();
         Wire.Require(started >= order.CheckedUtc && started < order.LatestStartUtc, "Not enough time to start.");
         var watch = time.GetTimestamp();
@@ -36,7 +62,7 @@ public static class ReleaseDispatcher
         var journal = new RunJournal(paths, job);
         string action = "Claim", setupState = "Untouched";
         IAsyncDisposable? lease = null;
-        bool activationConfirmed = false;
+        bool activationConfirmed = false, stagedReplyReceived = false, damagedJournal = false;
         bool activationAttempted = false, mayBeVisible = false, untrustedTime = false;
 
         DateTimeOffset Now()
@@ -70,6 +96,14 @@ public static class ReleaseDispatcher
             return limit;
         }
 
+        void RequireProofs(string state)
+        {
+            Wire.Require(!damagedJournal, "Inspect the damaged journal before any more changes.");
+            damagedJournal = true;
+            journal.VerifyHistory(order, action, state);
+            damagedJournal = false;
+        }
+
         async Task Step(SiteStep step, bool recovering = false)
         {
             var until = recovering ? order.DeadlineUtc : step == SiteStep.Observe
@@ -81,11 +115,16 @@ public static class ReleaseDispatcher
             if (step == SiteStep.Activate) activationAttempted = true;
             bool admitted = false;
             Exception? denied = null;
-            void BeforeEffect()
+            void BeforeEffect() => Authorize(null);
+            void Authorize(ServiceReading? current)
             {
                 try
                 {
+                    if (denied != null) throw denied;
                     stop.Token.ThrowIfCancellationRequested();
+                    if (step == SiteStep.PublishFeed) staged?.RequirePublication(job, current);
+                    if (!admitted && step is (SiteStep.Activate or SiteStep.Recover or SiteStep.PublishFeed))
+                        RequireProofs("Intent");
                     // The first restore write needs the full reserve. Later recovery steps spend it.
                     Gate(step == SiteStep.Recover && !admitted ? order.DeadlineUtc - recovery : until, recovering);
                 }
@@ -101,19 +140,32 @@ public static class ReleaseDispatcher
             // stopped before its first write. An adapter error can mean a lost acknowledgement.
             if (step == SiteStep.PublishFeed) mayBeVisible = true;
             SiteResult result;
-            try { result = await site.ExecuteAsync(step, job, BeforeEffect, stop.Token); }
+            try
+            {
+                if (staged != null && step is (SiteStep.Activate or SiteStep.Recover))
+                    result = await ((IStagedReleaseSite)site).ChangeAsync(step, job,
+                        work => staged.BeforeChange(step, job, work, BeforeEffect), stop.Token);
+                else if (staged != null && step == SiteStep.PublishFeed)
+                    result = await ((IStagedReleaseSite)site).PublishAsync(job, Authorize, stop.Token);
+                else result = await site.ExecuteAsync(step, job, BeforeEffect, stop.Token);
+            }
             catch (Exception failure) when (!admitted && ReferenceEquals(failure, denied))
             {
                 mayBeVisible = false;
                 throw;
             }
-            if (!admitted && step is SiteStep.Activate or SiteStep.PublishFeed or SiteStep.Recover)
+            if (staged != null && step == SiteStep.Activate) stagedReplyReceived = true;
+            if (!admitted && (step is SiteStep.Activate or SiteStep.PublishFeed or SiteStep.Recover
+                || staged != null && step is (SiteStep.FreshBackup or SiteStep.ProtectLaterWrites)))
             {
                 // A reported write without the required check cannot be trusted or retried.
                 throw new InvalidDataException("Site did not confirm the pre-write check.");
             }
-            var end = Gate(until, recovering);
-            stop.Token.ThrowIfCancellationRequested();
+            // Preserve a returned migration fence even if cancellation arrives while
+            // the change settles. The next forward gate still observes the stop.
+            var settling = staged != null && step == SiteStep.Activate;
+            var end = Gate(settling ? order.DeadlineUtc - recovery : until, recovering || settling);
+            if (!settling) stop.Token.ThrowIfCancellationRequested();
             Wire.Require(result.OperationId == approval.OperationId && result.Step == step
                 && result.ObservedUtc.Offset == TimeSpan.Zero && result.ObservedUtc >= begin && result.ObservedUtc <= end
                 && result.ObservedSha256 == job.RequiredDigest(step) && result.Evidence.Length is > 0 and <= (16 << 20),
@@ -121,7 +173,9 @@ public static class ReleaseDispatcher
             if (step == SiteStep.Observe)
                 Wire.Require(result.ObservedUtc - begin >= observation && time.GetElapsedTime(mark) >= observation,
                     "Observation incomplete.");
+            var selected = staged?.Confirm(job, result, begin);
             journal.Record(action, "Confirmed", end, Wire.Write(result));
+            if (selected != null) job = job with { Recovery = selected };
             if (step == SiteStep.Activate) activationConfirmed = true;
         }
 
@@ -139,6 +193,7 @@ public static class ReleaseDispatcher
             void BeforeFinalPut()
             {
                 Wire.Require(setupState == "Baseline", "Repeated final upload.");
+                RequireProofs("Intent");
                 journal.Record(action, "PossiblyVisible", Gate(forwardEnd));
                 setupState = "Unknown";
             }
@@ -184,6 +239,14 @@ public static class ReleaseDispatcher
             using (var stop = Deadline(order.LatestStartUtc))
                 lease = await site.AcquireAsync(job, stop.Token);
             Wire.Require(lease != null, "Site maintenance lease missing.");
+            if (expected != null)
+            {
+                var receipt = new LocalCustody(expected, order.Destination, Gate(order.LatestStartUtc), order.DeadlineUtc);
+                journal.Accept(receipt);
+                ct = stopping;
+                Gate(order.LatestStartUtc);
+                accepted?.Invoke(receipt);
+            }
             Gate(order.LatestStartUtc);
             await Step(SiteStep.Baseline);
             await Shared(false);
@@ -201,6 +264,7 @@ public static class ReleaseDispatcher
             await Shared(true);
             await Step(SiteStep.Workstation);
             await Step(SiteStep.Observe);
+            RequireProofs("Confirmed");
             Gate(order.DeadlineUtc - recovery);
             status = "Verified";
         }
@@ -211,6 +275,7 @@ public static class ReleaseDispatcher
                 if (setupState == "Unknown") await InspectOnly();
                 status = "Partial";
             }
+            else if (damagedJournal) status = "NeedsReview";
             else if (!activationAttempted) status = "Held";
             else
             {
@@ -220,13 +285,20 @@ public static class ReleaseDispatcher
                     // Revocation and loss of the desktop do not cancel a required safety action.
                     // Never start a destructive restoration when the measured recovery no longer fits.
                     Gate(order.DeadlineUtc - recovery, recovering: true);
-                    if (!activationConfirmed) await Step(SiteStep.SettleActivation, true);
+                    if (!activationConfirmed)
+                    {
+                        // A lost reply may be recovered from the durable site fence.
+                        // A conflicting reply cannot be replaced by a second answer.
+                        Wire.Require(!stagedReplyReceived, "Rejected activation evidence.");
+                        await Step(SiteStep.SettleActivation, true);
+                    }
                     await Step(SiteStep.ProtectLaterWrites, true);
                     Gate(order.DeadlineUtc - recovery, recovering: true);
                     await Step(SiteStep.Recover, true);
                     await Step(SiteStep.VerifyRecovery, true);
                     await Step(SiteStep.ReopenSavedWork, true);
-                    status = "Recovered";
+                    RequireProofs("Confirmed");
+                    status = job.Recovery?.Forward == true ? "RecoveredForward" : "Recovered";
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException) { status = "NeedsReview"; }
             }
@@ -238,7 +310,8 @@ public static class ReleaseDispatcher
         }
         var finish = Now();
         if (status == "Verified" && (untrustedTime || finish >= order.DeadlineUtc - recovery)) status = "Partial";
-        if (status == "Recovered" && (untrustedTime || finish >= order.DeadlineUtc)) status = "NeedsReview";
+        if (status is ("Recovered" or "RecoveredForward") && (untrustedTime || finish >= order.DeadlineUtc))
+            status = "NeedsReview";
         return journal.Finish(new(approval.OperationId, order.ApprovalSha256, status, action, approval.ApprovedUtc,
             finish, order.DeadlineUtc, setupState));
     }

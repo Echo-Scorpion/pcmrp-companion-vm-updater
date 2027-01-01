@@ -5,7 +5,7 @@ namespace Companion.Updater;
 public sealed record DistributionCheck(Guid OperationId, string Destination, string Version,
     string DecisionSha256, string ApprovalSha256, string DistributionSha256, string SetupSha256,
     string StableSha256, string ProcedureSha256, string TargetSha256, DateTimeOffset CheckedUtc,
-    DateTimeOffset LatestStartUtc, DateTimeOffset DeadlineUtc)
+    DateTimeOffset LatestStartUtc, DateTimeOffset DeadlineUtc, string UpgradeRoute)
 {
     public string Status => "DistributionPreflightOnly";
     public bool SafeToDisconnect => false;
@@ -51,28 +51,30 @@ public static class Distribution
         seal.RequireCanStart(approval, approvalBytes, started);
         Wire.Require(seal.TargetSha256 == Wire.Digest(target) && seal.ProcedureSha256 == Wire.Digest(procedure)
             && seal.TargetSha256 != seal.ProcedureSha256, "The local target or procedure differs from approval.");
-        Receiver.CheckNames(root, true);
+        var evidence = Read(evidenceFile);
+        Wire.Require(Wire.Digest(evidence) == approval.EvidenceSha256, "Evidence differs from approval.");
+        var route = Wire.Read<Evidence>(evidence).UpgradeRoute;
+        Receiver.CheckNames(root, true, route);
         using var inputs = new Receiver.ReadSet();
         var selected = Receiver.CheckHeld(policyPath, root, time, inputs);
         var candidate = Read(candidateFile);
         var stable = Read(stableFile);
-        var evidence = Read(evidenceFile);
         Wire.Require(selected.OperationId == approval.OperationId && selected.Destination == approval.Destination
-            && Wire.Digest(candidate) == approval.CandidateSha256 && Wire.Digest(evidence) == approval.EvidenceSha256
+            && Wire.Digest(candidate) == approval.CandidateSha256
             && Wire.Digest(stable) == seal.StableSha256, "Distribution differs from receiver selection.");
-        Wire.Require(Wire.Read<Evidence>(evidence).UpgradeRoute == (selected.ServiceChanged ? "reviewed" : "unchanged"),
+        Wire.Require(Evidence.DistributionRoute(route, selected.ServiceChanged),
             "Use an independently reviewed service route.");
         Release.Read(candidate, policy.PublisherSha256, "candidate")
             .RequirePromotion(Release.Read(stable, policy.PublisherSha256, "stable"));
         Wire.Require(setupFile.Length == seal.SetupBytes && Wire.Digest(setupFile) == seal.SetupSha256,
             "Shared Setup differs from the reviewed distribution.");
-        Receiver.CheckNames(root, true);
+        Receiver.CheckNames(root, true, route);
         var finished = time.GetUtcNow();
         Wire.Require(started <= selected.CheckedUtc && selected.CheckedUtc <= finished, "Clock moved backwards.");
         seal.RequireCanStart(approval, approvalBytes, finished);
         return new(approval.OperationId, approval.Destination, selected.Version, seal.DecisionSha256,
             seal.ApprovalSha256, Wire.Digest(signedSeal), seal.SetupSha256, seal.StableSha256, seal.ProcedureSha256,
-            seal.TargetSha256, finished, seal.LastStart(approval), seal.DeadlineUtc);
+            seal.TargetSha256, finished, seal.LastStart(approval), seal.DeadlineUtc, route);
     }
 
     private static byte[] Read(FileStream stream)

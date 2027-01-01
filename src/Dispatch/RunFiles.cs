@@ -34,7 +34,9 @@ internal sealed class RunFiles : IDisposable
         foreach (var name in new[] { "approval.p7m", "distribution.p7m", "evidence.json" }) Hold(Here(name), 262144);
         var payloads = PayloadCache.Limits.ToDictionary(p => p.Key, p => Hold(Here(p.Key), p.Value));
         var setup = payloads["setup.bin"];
-        foreach (var name in Evidence.Required) Hold(Here(Path.Combine("receipts", name + ".bin")), 16L << 20);
+        var evidence = Artifacts.Read(Here("evidence.json"));
+        var route = Wire.Read<Evidence>(evidence).UpgradeRoute;
+        foreach (var name in Evidence.RequiredFor(route)) Hold(Here(Path.Combine("receipts", name + ".bin")), 16L << 20);
         var order = Distribution.Check(paths.Policy, paths.Target, paths.Procedure, delivery, time);
         var signed = Artifacts.Read(Here("approval.p7m"));
         var approval = Wire.Read<Approval>(Wire.VerifiedCms(signed, policy.OperatorSha256));
@@ -44,7 +46,8 @@ internal sealed class RunFiles : IDisposable
         var target = Wire.Read<SetupTarget>(raw);
         target.Check();
         Wire.Require(target.PreviousSetupSha256 != order.SetupSha256, "The proposed setup is already installed.");
-        Wire.Require(order.ProcedureSha256 == expectedProcedure && order.TargetSha256 == Wire.Digest(raw)
+        Wire.Require(order.UpgradeRoute == route && Wire.Digest(evidence) == approval.EvidenceSha256
+            && order.ProcedureSha256 == expectedProcedure && order.TargetSha256 == Wire.Digest(raw)
             && Wire.Digest(signed) == order.ApprovalSha256 && Wire.Digest(old) == approval.BaselineSha256
             && Wire.Digest(next) == approval.CandidateSha256 && order.OperationId == approval.OperationId,
             "The installed route, setup or selection changed.");
@@ -61,6 +64,7 @@ internal sealed class RunJournal
     private readonly string active;
     private readonly string operation;
     private readonly byte[] claim;
+    private byte[]? custody;
     private JournalProgress cursor;
     private readonly string checkpoint;
 
@@ -110,7 +114,34 @@ internal sealed class RunJournal
         Wire.Require(Artifacts.Read(active).SequenceEqual(claim)
             && !File.GetAttributes(operation).HasFlag(FileAttributes.ReparsePoint)
             && Artifacts.Read(Path.Combine(operation, "claim.json")).SequenceEqual(claim)
+            && (custody == null || Artifacts.Read(Path.Combine(operation, "custody.json"), 8192).SequenceEqual(custody))
             && Wire.Read<JournalProgress>(Artifacts.Read(checkpoint, 8192)) == cursor, "Lost release claim.");
+    }
+
+    // Check the bounded local journal and its referenced proofs. This does not
+    // revisit the service package or trust the presence of a checkpoint alone.
+    internal void VerifyHistory(DistributionCheck order, string action, string state)
+    {
+        VerifyClaim();
+        var observed = Incident.Inspect(root);
+        Wire.Require(observed.OperationId == order.OperationId && observed.ApprovalSha256 == order.ApprovalSha256
+            && observed.DeadlineUtc == order.DeadlineUtc && observed.Entries == cursor.Entries
+            && observed.LastAction == action && observed.LastState == state, "Unexpected operation history.");
+        VerifyClaim();
+    }
+
+    internal void Accept(LocalCustody receipt)
+    {
+        VerifyClaim();
+        RequireClear();
+        Wire.Require(custody == null, "Custody already recorded.");
+        var pending = Path.Combine(operation, "custody.next");
+        var bytes = Wire.Write(receipt);
+        Write(pending, bytes);
+        Wire.Require(Artifacts.Read(pending, 8192).SequenceEqual(bytes), "Incomplete local custody.");
+        File.Move(pending, Path.Combine(operation, "custody.json"));
+        custody = bytes;
+        VerifyClaim();
     }
 
     internal void Record(string action, string state, DateTimeOffset utc, byte[]? evidence = null)
@@ -137,7 +168,7 @@ internal sealed class RunJournal
         var bytes = Wire.Write(result);
         Write(Path.Combine(operation, "result.json"), bytes);
         Advance(cursor with { ResultSha256 = Wire.Digest(bytes) });
-        if (result.Status is "Held" or "Recovered" or "Verified")
+        if (result.Status is "Held" or "Recovered" or "RecoveredForward" or "Verified")
             File.Move(active, Path.Combine(operation, "closed.json"));
         return result;
     }

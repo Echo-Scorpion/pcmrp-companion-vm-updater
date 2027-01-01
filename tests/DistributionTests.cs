@@ -19,7 +19,7 @@ public sealed partial class DistributionTests : IDisposable
     }
 
     public DistributionTests() : this(false) { }
-    private DistributionTests(bool sameSetup, bool serviceChanged = true)
+    private DistributionTests(bool sameSetup, bool serviceChanged = true, bool staged = false)
     {
         var practice = Practice.Create(Path.Combine(root, "synthetic"), serviceChanged);
         bundle = Path.Combine(practice, "inbox");
@@ -37,13 +37,17 @@ public sealed partial class DistributionTests : IDisposable
             return cms.Encode();
         }
         var evidenceRoot = Directory.CreateDirectory(Path.Combine(bundle, "receipts")).FullName;
-        foreach (var id in Evidence.Required)
+        string[] isolated = ["sourceChecks", "publisher", "desktopLifecycle", "priorCompatibility",
+            "candidateCompatibility", "recovery", "affectedWorkflows", "operatorReview"];
+        example.Evidence.Receipts.Clear();
+        foreach (var id in staged ? isolated : Evidence.Required)
         {
             var bytes = Wire.Write(new { id, synthetic = true });
             File.WriteAllBytes(Path.Combine(evidenceRoot, id + ".bin"), bytes);
             example.Evidence.Receipts[id] = Wire.Digest(bytes);
         }
-        var report = Wire.Write(example.Evidence with { Scope = Approval.Connected, UpgradeRoute = serviceChanged ? "reviewed" : "unchanged" });
+        var report = Wire.Write(example.Evidence with { Scope = Approval.Connected,
+            UpgradeRoute = staged ? "staged" : serviceChanged ? "reviewed" : "unchanged" });
         File.WriteAllBytes(Path.Combine(bundle, "evidence.json"), report);
         approval = example.Approval with { Scope = Approval.Connected, Destination = "fictional-channel",
             EvidenceSha256 = Wire.Digest(report), ApprovedUtc = time, EndUtc = time.AddHours(1),
@@ -69,6 +73,40 @@ public sealed partial class DistributionTests : IDisposable
             Wire.Digest(Artifacts.Read(Path.Combine(bundle, "stable.json"))), Wire.Digest(setup), setup.Length,
             Wire.Digest(Artifacts.Read(target)), Wire.Digest(Artifacts.Read(procedure)), 15, approval.EndUtc);
         File.WriteAllBytes(Path.Combine(bundle, "distribution.p7m"), Sign(Wire.Write(seal)));
+    }
+
+    [Fact]
+    public void StagedDistributionVerifiesIsolatedReceiptsOnly()
+    {
+        using var staged = new DistributionTests(false, staged: true);
+        var checkedFiles = Receiver.Check(staged.policy, staged.bundle);
+        Assert.Equal(8, checkedFiles.MatchedReceipts);
+        Assert.False(checkedFiles.LiveStateVerified);
+        Assert.False(checkedFiles.DeploymentAuthorized);
+        var order = Distribution.Check(staged.policy, staged.target, staged.procedure, staged.bundle);
+        Assert.Equal("staged", order.UpgradeRoute);
+        Assert.False(order.SafeToDisconnect);
+        Assert.False(order.DeploymentAuthorized);
+    }
+
+    [Theory]
+    [InlineData("receipts/oldNativeSignIn.bin")]
+    [InlineData("receipts/candidateCompatibility.bin")]
+    [InlineData("receipts/recovery.bin")]
+    [InlineData("receipts/desktopLifecycle.bin")]
+    public void StagedOrderRejectsMismatchedOrExtraReceipt(string name)
+    {
+        using var staged = new DistributionTests(false, staged: true);
+        File.WriteAllText(Path.Combine(staged.bundle, name), "Unexpected receipt");
+        Assert.Throws<InvalidDataException>(() => Receiver.Check(staged.policy, staged.bundle));
+        Assert.Throws<InvalidDataException>(() => Distribution.Check(staged.policy, staged.target, staged.procedure, staged.bundle));
+    }
+
+    [Fact]
+    public void StagedReviewCannotImplyAnUnchangedService()
+    {
+        using var staged = new DistributionTests(false, serviceChanged: false, staged: true);
+        Assert.Throws<InvalidDataException>(() => Receiver.Check(staged.policy, staged.bundle));
     }
 
     [Theory]
