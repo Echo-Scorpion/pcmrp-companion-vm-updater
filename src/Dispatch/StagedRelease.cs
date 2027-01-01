@@ -117,7 +117,7 @@ internal sealed class StagedChecks
 
     internal void RequirePublication(SiteSelection job, ServiceReading? live)
     {
-        Wire.Require(!blocked && fence != null && live is { Healthy: true }
+        Wire.Require(!blocked && fence != null && live is { Healthy: true, QuiescedImageSha256: null }
             && live.ManifestSha256 == job.After.BackendManifestSha256 && RecoveryPlan.Complete(live.Work)
             && live.Work.InstanceId == fence.Work.InstanceId
             && live.Work.DecisionsSha256 == fence.Work.DecisionsSha256,

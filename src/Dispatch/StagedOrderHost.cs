@@ -40,7 +40,12 @@ public sealed class StagedOrderHost(DispatchPaths paths, LocalOrder order, IStag
 }
 
 public sealed record SiteIdentity(string Destination, Guid InstanceId, string GatewaySha256, string ProcedureSha256);
-public sealed record ServiceReading(string ManifestSha256, WorkState Work, string? RestoredImageSha256, bool Healthy);
+public sealed record ServiceReading(string ManifestSha256, WorkState Work, string? RestoredImageSha256, bool Healthy)
+{
+    // A fresh physical comparison of a stopped original, never a restored image or a health claim.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? QuiescedImageSha256 { get; init; }
+}
 public sealed record SettledActivation(Guid OperationId, string ManifestSha256, MigrationFence Fence);
 public enum ClientVisit { Prior, Candidate, Updated, RestoredPrior, RestoredCandidate }
 public sealed record NativeRequest(Guid OperationId, Guid Challenge, ClientVisit Visit);
