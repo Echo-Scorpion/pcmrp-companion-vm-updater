@@ -77,11 +77,13 @@ An approval alone permits file preflight only. A connected delivery adds three f
 
 | Field | Meaning |
 | --- | --- |
-| `scope`, `operationId` | The separate scope `companion-distribution-v1` and the same operation ID as the connected approval |
+| `scope`, `operationId` | A signed distribution scope and the same operation ID as the connected approval |
 | `approvalSha256`, `decisionSha256` | Hash of the attached approval bytes and the fingerprint reviewed by the operator |
 | `stableSha256`, `setupSha256`, `setupBytes` | Exact final envelope and shared setup, limited to 2 GiB |
 | `targetSha256`, `procedureSha256` | Two distinct hashes of the receiver's own destination configuration and reviewed procedure descriptor |
-| `expectedMinutes`, `deadlineUtc` | Measured forward budget and absolute UTC finish deadline, at most an hour after approval |
+| `expectedMinutes`, `deadlineUtc` | Measured forward budget and absolute UTC finish deadline |
+
+The ordinary scope `companion-distribution-v1` still expires within one hour of approval. Only a new, explicitly reviewed `staged` order may use `companion-distribution-staged-window-v1`. That scope requires the exact approved end time, more than one hour and at most 24 hours after approval. Both ends check the scope and the route bound to the approval. Older receivers reject the new scope. A longer approved window never extends an existing signature or changes the measured one-hour result.
 
 The latest permitted start is **strictly before** the deadline minus the forward, recovery and observation budgets. Check this both before and after reading large files. The deadline cannot exceed the signed window. A receipt never resets either clock. The receiver also checks the operator's receipt index, every corresponding file and the final payload selection. Changed services need the reviewed route. Unchanged services stay pinned.
 

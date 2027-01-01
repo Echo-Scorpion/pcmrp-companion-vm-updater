@@ -48,12 +48,12 @@ public static class Distribution
         var approval = Wire.Read<Approval>(Wire.VerifiedCms(approvalBytes, policy.OperatorSha256));
         approval.Check(Approval.Connected, policy.Destination, started);
         var seal = Wire.Read<DeliverySeal>(Wire.VerifiedCms(signedSeal, policy.OperatorSha256));
-        seal.RequireCanStart(approval, approvalBytes, started);
         Wire.Require(seal.TargetSha256 == Wire.Digest(target) && seal.ProcedureSha256 == Wire.Digest(procedure)
             && seal.TargetSha256 != seal.ProcedureSha256, "The local target or procedure differs from approval.");
         var evidence = Read(evidenceFile);
         Wire.Require(Wire.Digest(evidence) == approval.EvidenceSha256, "Evidence differs from approval.");
         var route = Wire.Read<Evidence>(evidence).UpgradeRoute;
+        seal.RequireCanStart(approval, approvalBytes, started, route);
         Receiver.CheckNames(root, true, route);
         using var inputs = new Receiver.ReadSet();
         var selected = Receiver.CheckHeld(policyPath, root, time, inputs);
@@ -71,7 +71,7 @@ public static class Distribution
         Receiver.CheckNames(root, true, route);
         var finished = time.GetUtcNow();
         Wire.Require(started <= selected.CheckedUtc && selected.CheckedUtc <= finished, "Clock moved backwards.");
-        seal.RequireCanStart(approval, approvalBytes, finished);
+        seal.RequireCanStart(approval, approvalBytes, finished, route);
         return new(approval.OperationId, approval.Destination, selected.Version, seal.DecisionSha256,
             seal.ApprovalSha256, Wire.Digest(signedSeal), seal.SetupSha256, seal.StableSha256, seal.ProcedureSha256,
             seal.TargetSha256, finished, seal.LastStart(approval), seal.DeadlineUtc, route);

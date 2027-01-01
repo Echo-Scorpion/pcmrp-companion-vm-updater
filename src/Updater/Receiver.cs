@@ -12,6 +12,8 @@ public sealed record PreflightResult(Guid OperationId, string Destination, strin
     int MatchedReceipts, DateTimeOffset CheckedUtc, DateTimeOffset LatestStartUtc, DateTimeOffset WindowEndUtc)
 {
     public string Status => "PreflightOnly";
+    public string LatestStartMeaning =>
+        "Approval only. Check distribution for the earlier start cutoff including transfer and service work.";
     public bool DeploymentAuthorized => false;
     public bool LiveStateVerified => false;
     public bool SafeToDisconnect => false;
