@@ -19,7 +19,8 @@ public sealed partial class DistributionTests : IDisposable
     }
 
     public DistributionTests() : this(false) { }
-    private DistributionTests(bool sameSetup, bool serviceChanged = true, bool staged = false)
+    private DistributionTests(bool sameSetup, bool serviceChanged = true, bool staged = false,
+        int duration = 60, int budget = 15, string scope = DeliverySeal.Domain)
     {
         var practice = Practice.Create(Path.Combine(root, "synthetic"), serviceChanged);
         bundle = Path.Combine(practice, "inbox");
@@ -28,7 +29,7 @@ public sealed partial class DistributionTests : IDisposable
         var example = Selection.Check(bundle, trust, Approval.Practice, time);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var cert = new CertificateRequest("CN=Fictional order", key, HashAlgorithmName.SHA256)
-            .CreateSelfSigned(time.AddMinutes(-1), time.AddHours(2));
+            .CreateSelfSigned(time.AddMinutes(-1), time.AddHours(4));
         byte[] Sign(byte[] bytes)
         {
             var cms = new SignedCms(new ContentInfo(bytes));
@@ -50,7 +51,7 @@ public sealed partial class DistributionTests : IDisposable
             UpgradeRoute = staged ? "staged" : serviceChanged ? "reviewed" : "unchanged" });
         File.WriteAllBytes(Path.Combine(bundle, "evidence.json"), report);
         approval = example.Approval with { Scope = Approval.Connected, Destination = "fictional-channel",
-            EvidenceSha256 = Wire.Digest(report), ApprovedUtc = time, EndUtc = time.AddHours(1),
+            EvidenceSha256 = Wire.Digest(report), ApprovedUtc = time, EndUtc = time.AddMinutes(duration),
             ObservationMinutes = 10, RecoveryMinutes = 10 };
         var signed = Sign(Wire.Write(approval));
         File.WriteAllBytes(Path.Combine(bundle, "approval.p7m"), signed);
@@ -69,10 +70,47 @@ public sealed partial class DistributionTests : IDisposable
         File.WriteAllBytes(target, Wire.Write(remote));
         File.WriteAllBytes(procedure, Wire.Write(new { example = "procedure" }));
         File.WriteAllBytes(Path.Combine(bundle, "setup.bin"), setup);
-        seal = new(DeliverySeal.Domain, approval.OperationId, Wire.Digest(signed), new string('F', 64),
+        seal = new(scope, approval.OperationId, Wire.Digest(signed), new string('F', 64),
             Wire.Digest(Artifacts.Read(Path.Combine(bundle, "stable.json"))), Wire.Digest(setup), setup.Length,
-            Wire.Digest(Artifacts.Read(target)), Wire.Digest(Artifacts.Read(procedure)), 15, approval.EndUtc);
+            Wire.Digest(Artifacts.Read(target)), Wire.Digest(Artifacts.Read(procedure)), budget, approval.EndUtc);
         File.WriteAllBytes(Path.Combine(bundle, "distribution.p7m"), Sign(Wire.Write(seal)));
+    }
+
+    [Fact]
+    public void StagedWindowSignedForLongTransferStillProtectsTheFullRecoveryReserve()
+    {
+        using var x = new DistributionTests(false, staged: true, duration: 180, budget: 95,
+            scope: "companion-distribution-staged-window-v1");
+        var latest = x.time.AddMinutes(180 - 95 - 20);
+        var signed = File.ReadAllBytes(Path.Combine(x.bundle, "approval.p7m"));
+        Assert.Throws<InvalidDataException>(() => x.seal.Check(x.approval, signed, x.time));
+        Assert.Throws<InvalidDataException>(() => x.seal.RequireCanStart(x.approval, signed, x.time));
+        Assert.Throws<InvalidDataException>(() => (x.seal with { DeadlineUtc = x.approval.EndUtc.AddMinutes(-1) })
+            .Check(x.approval, signed, x.time, Evidence.Staged));
+        var valid = Distribution.Check(x.policy, x.target, x.procedure, x.bundle, new Clock(latest.AddTicks(-1)));
+        Assert.Equal(latest, valid.LatestStartUtc);
+        Assert.Equal(x.approval.EndUtc, valid.DeadlineUtc);
+        Assert.False(valid.SafeToDisconnect);
+        var files = Receiver.Check(x.policy, x.bundle, new Clock(latest));
+        Assert.Contains("Approval only", files.LatestStartMeaning);
+        Assert.True(files.LatestStartUtc > latest);
+        Assert.False(files.DeploymentAuthorized);
+        Assert.Throws<InvalidDataException>(() =>
+            Distribution.Check(x.policy, x.target, x.procedure, x.bundle, new Clock(latest)));
+    }
+
+    [Theory]
+    [InlineData(false, 180, 95, "companion-distribution-staged-window-v1")]
+    [InlineData(true, 60, 15, "companion-distribution-staged-window-v1")]
+    [InlineData(true, 61, 15, DeliverySeal.Domain)]
+    [InlineData(true, 180, 160, "companion-distribution-staged-window-v1")]
+    [InlineData(true, 1441, 95, "companion-distribution-staged-window-v1")]
+    [InlineData(true, 180, int.MaxValue, "companion-distribution-staged-window-v1")]
+    public void StagedWindowNeedsCorrectScopeRouteAndReserves(bool staged, int minutes, int budget, string scope)
+    {
+        using var x = new DistributionTests(false, staged: staged, duration: minutes, budget: budget, scope: scope);
+        Assert.Throws<InvalidDataException>(() =>
+            Distribution.Check(x.policy, x.target, x.procedure, x.bundle, new Clock(x.time)));
     }
 
     [Fact]
