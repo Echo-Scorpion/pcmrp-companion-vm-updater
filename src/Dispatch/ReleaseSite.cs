@@ -7,6 +7,9 @@ namespace Companion.Dispatch;
 
 // These paths come from an administrator-owned installation outside the delivery.
 public sealed record DispatchPaths(string Policy, string Target, string Procedure, string Inbox, string Journal);
+public sealed record LocalOrder(Guid OperationId, string ApprovalSha256, string DistributionSha256);
+public sealed record LocalCustody(LocalOrder Order, string Destination, DateTimeOffset AcceptedUtc,
+    DateTimeOffset DeadlineUtc);
 
 public enum SiteStep
 {
@@ -17,6 +20,9 @@ public enum SiteStep
 public sealed record SiteSelection(Approval Approval, Release Before, Release After, DistributionCheck Order,
     string Inbox, string OperationDirectory)
 {
+    // Set by the dispatcher only after the site has preserved and proved current work.
+    public RecoveryPlan? Recovery { get; internal init; }
+
     public string RequiredDigest(SiteStep step) => step switch
     {
         SiteStep.Baseline or SiteStep.FreshBackup or SiteStep.RecheckBaseline or SiteStep.ProtectLaterWrites => Approval.BaselineSha256,
@@ -25,7 +31,7 @@ public sealed record SiteSelection(Approval Approval, Release Before, Release Af
         SiteStep.NewClient or SiteStep.Workstation => After.ExecutableSha256,
         SiteStep.PublishFeed or SiteStep.VerifyFeed or SiteStep.Observe => Order.StableSha256,
         SiteStep.DownloadInstaller => After.InstallerSha256,
-        SiteStep.Recover or SiteStep.VerifyRecovery => Before.BackendManifestSha256,
+        SiteStep.Recover or SiteStep.VerifyRecovery => Recovery?.Target.ManifestSha256 ?? Before.BackendManifestSha256,
         _ => throw new InvalidDataException("Unrecognized site action.")
     };
 }

@@ -42,7 +42,7 @@ public static class Receiver
         return CheckHeld(policyPath, inbox, clock ?? TimeProvider.System, files);
     }
 
-    internal static void CheckNames(string root, bool distribution)
+    internal static void CheckNames(string root, bool distribution, string route)
     {
         Practice.RequireLocal(root);
         static void Match(string folder, HashSet<string> allowed)
@@ -65,7 +65,7 @@ public static class Receiver
         var receipts = At("receipts");
         Wire.Require(Directory.Exists(receipts) && !File.GetAttributes(receipts).HasFlag(FileAttributes.ReparsePoint),
             "Expected a regular receipts folder.");
-        Match(receipts, Evidence.Required.Select(x => x + ".bin").ToHashSet(StringComparer.Ordinal));
+        Match(receipts, Evidence.RequiredFor(route).Select(x => x + ".bin").ToHashSet(StringComparer.Ordinal));
     }
 
     internal static PreflightResult CheckHeld(string policyPath, string inbox, TimeProvider time, ReadSet files)
@@ -97,7 +97,8 @@ public static class Receiver
         files.Hold(Path.Combine(delivery, "service.zip"), 4L << 30);
         var initial = Artifacts.Read(authorization);
         var selected = Selection.Check(delivery, trust, Approval.Connected, started);
-        CheckNames(delivery, false);
+        var route = selected.Evidence.UpgradeRoute;
+        CheckNames(delivery, false, route);
         var approval = selected.Approval;
         Wire.Require(approval.BaselineSha256 == Wire.Digest(accepted) && stable == selected.Before,
             "The receiver's retained stable record differs from the approved baseline.");
@@ -106,7 +107,7 @@ public static class Receiver
 
         // Each hash was bound by the operator's signature over the evidence index.
         // Treat receipt bytes as opaque. Do not run, unpack or interpret the evidence here.
-        foreach (var check in Evidence.Required)
+        foreach (var check in Evidence.RequiredFor(route))
         {
             var receipt = files.Hold(Path.Combine(delivery, "receipts", check + ".bin"), 16L << 20);
             Wire.Require(Wire.Digest(receipt) == selected.Evidence.Receipts[check],
@@ -120,7 +121,7 @@ public static class Receiver
             Wire.Require(Wire.Digest(Artifacts.Read(Path.Combine(delivery, name))) == hash,
                 "Selection changed during preflight.");
 
-        CheckNames(delivery, false);
+        CheckNames(delivery, false, route);
         var finished = time.GetUtcNow();
         Wire.Require(finished >= started && finished < approval.LatestStart, "No time remains before recovery and observation.");
         approval.Check(Approval.Connected, policy.Destination, finished);

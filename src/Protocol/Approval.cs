@@ -41,6 +41,25 @@ public sealed record Evidence(string Scope, string TestedRevision, string Merged
         "migrationRetry", "access", "affectedWorkflows", "operatorReview"
     });
 
+    // A staged approval binds the isolated observations only. Fresh enrolled client
+    // results are collected by the dispatcher after activation and before publication.
+    public const string Staged = "staged";
+    private static readonly IReadOnlyList<string> Bundles = Array.AsReadOnly(new[]
+    {
+        "sourceChecks", "publisher", "desktopLifecycle", "priorCompatibility",
+        "candidateCompatibility", "recovery", "affectedWorkflows", "operatorReview"
+    });
+
+    // Use fixed names even when opening handles before validating an order.
+    public static IReadOnlyList<string> RequiredFor(string route) => route == Staged ? Bundles : Required;
+
+    public static bool DistributionRoute(string route, bool serviceChanged) =>
+        serviceChanged ? route is "reviewed" or Staged : route == "unchanged";
+
+    // The recovery host identifies the installed service by its manifest, never by ZIP metadata.
+    public static bool DistinctBuilds(Release before, Release after) =>
+        before.ExecutableSha256 != after.ExecutableSha256 && before.BackendManifestSha256 != after.BackendManifestSha256;
+
     public void Check(Approval approval, Release before, Release after)
     {
         Wire.Require(Scope == approval.Scope && BaselineSha256 == approval.BaselineSha256
@@ -52,12 +71,19 @@ public sealed record Evidence(string Scope, string TestedRevision, string Merged
             "Evidence does not cover these payloads.");
         Wire.Require(VerifiedUtc.Offset == TimeSpan.Zero && VerifiedUtc <= approval.ApprovedUtc
             && VerifiedUtc > DateTimeOffset.UnixEpoch, "Invalid evidence time.");
-        Wire.Require(after.ChangesService(before) ? UpgradeRoute is "reviewed" or "standard" : UpgradeRoute == "unchanged",
+        var changed = after.ChangesService(before);
+        Wire.Require(DistributionRoute(UpgradeRoute, changed) || (changed && UpgradeRoute == "standard"),
             "Upgrade route does not match service changes.");
-        foreach (var name in Required)
+        var required = RequiredFor(UpgradeRoute);
+        foreach (var name in required)
             Wire.Require(Receipts.TryGetValue(name, out var hash) && Wire.Hash(hash), "Missing evidence: " + name);
-        Wire.Require(Receipts.Count == Required.Count && Receipts["oldNativeSignIn"] != Receipts["newNativeSignIn"],
-            "Unexpected or reused client proof.");
+        Wire.Require(Receipts.Count == required.Count, "Unexpected evidence.");
+        if (UpgradeRoute == Staged)
+            Wire.Require(Scope == Approval.Connected && DistinctBuilds(before, after)
+                && Receipts.Values.Distinct(StringComparer.Ordinal).Count() == required.Count,
+                "Staged delivery needs distinct client builds, service manifests and independent proof bundles.");
+        else
+            Wire.Require(Receipts["oldNativeSignIn"] != Receipts["newNativeSignIn"], "Reused client proof.");
     }
 }
 

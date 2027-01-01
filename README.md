@@ -48,7 +48,7 @@ dotnet run --project src/Updater -- inspect $privateProfile
 dotnet run --project src/Updater -- preflight $trustedPolicy $incomingFolder
 ```
 
-See the [protocol and profile example](docs/protocol.md). The [receiver policy](docs/protocol.md#receiver-policy) and retained stable record stay outside the delivery. Preflight checks that record, both signatures, the three candidate files, all 17 supporting receipts and the time reserved for recovery and observation. A successful command returns `PreflightOnly`. The operator must still verify the substance of each observation and the live starting state. No preflight outcome advances a job. Exit codes are 0 for a successful command, 1 for rejected input or processing error, 2 for usage and 3 for a run that did not verify.
+See the [protocol and profile example](docs/protocol.md). The [receiver policy](docs/protocol.md#receiver-policy) and retained stable record stay outside the delivery. Preflight checks that record, both signatures, the three candidate files, all supporting receipts and the time reserved for recovery and observation. The [staged route](docs/protocol.md#two-stages-for-service-replacements) uses eight isolated reports and requires both native sign-ins after activation, before publication. The original routes retain all 17 receipts. A successful command returns `PreflightOnly`. The operator must still verify the substance of each observation and the live starting state. No preflight outcome advances a job. Exit codes are 0 for a successful command, 1 for rejected input or processing error, 2 for usage and 3 for a run that did not verify.
 
 ## Review an order and inspect interruptions
 

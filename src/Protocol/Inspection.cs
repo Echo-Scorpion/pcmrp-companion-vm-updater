@@ -52,7 +52,7 @@ public sealed record ReviewInput(string Candidate, string Baseline, ArtifactPath
             && Protocol.Artifacts.Read(Candidate, 65536).SequenceEqual(after),
             "Signed records changed during inspection.");
         return new Inspection(stable.Version, trial.Version, Wire.Digest(before), Wire.Digest(after),
-            changed, current.Files.Count, trial, comparison);
+            changed, current.Files.Count, trial, comparison) { DistinctBuilds = Evidence.DistinctBuilds(stable, trial) };
     }
 }
 
@@ -61,6 +61,7 @@ public sealed record Inspection(string StableVersion, string Version, string Sta
     ServiceComparison? Comparison = null)
 {
     public string Scope => "Offline file verification";
+    public bool DistinctBuilds { get; init; }
     public bool DeploymentAuthorized => false;
     public string Next => Comparison?.NeedsDependencyReview == true
         ? "Review dependency locks and prove a supported upgrade and recovery procedure."
