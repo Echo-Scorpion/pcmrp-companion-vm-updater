@@ -65,6 +65,19 @@ public sealed partial class DistributionTests
         {
             await Resume.Task.WaitAsync(token);
             Assert.True(leased);
+            if (Changes.Count == 0 && fault == "initialStopped")
+                return new(manifest, work, null, false) { QuiescedImageSha256 = Hash("original") };
+            if (Changes.Count == 1 && fault.StartsWith("stopped", StringComparison.Ordinal))
+                return new(manifest, fault == "stoppedDrift" ? work with { SavedWorkSha256 = Hash("other") } : work,
+                    fault == "stoppedRestored" ? Hash("other") : null, fault == "stoppedRunning")
+                {
+                    QuiescedImageSha256 = fault switch
+                    {
+                        "stoppedMissing" => null,
+                        "stoppedWrong" => Hash("other"),
+                        _ => Hash("original")
+                    }
+                };
             return new(manifest, work, restored, true);
         }
 
@@ -157,7 +170,8 @@ public sealed partial class DistributionTests
             await payload.CopyToAsync(copy, token);
             if (fault == "lateDecision")
                 work = work with { WriteHeadSha256 = Hash("another decline"), DecisionsSha256 = Hash("closed") };
-            gate(await ReadServiceAsync(token));
+            var live = await ReadServiceAsync(token);
+            gate(fault == "stoppedPublish" ? live with { QuiescedImageSha256 = Hash("original") } : live);
             Changes.Add("Feed");
             installer = copy.ToArray();
             if (fault == "badDownload") installer[^1] ^= 1;
@@ -201,6 +215,14 @@ public sealed partial class DistributionTests
     [InlineData("wrongService", "Held", "")]
     [InlineData("wrongFeed", "Held", "")]
     [InlineData("alienBackup", "Held", "Backup")]
+    [InlineData("stopped", "Verified", "Backup Activate Feed Setup")]
+    [InlineData("initialStopped", "Held", "")]
+    [InlineData("stoppedWrong", "Held", "Backup")]
+    [InlineData("stoppedDrift", "Held", "Backup")]
+    [InlineData("stoppedMissing", "Held", "Backup")]
+    [InlineData("stoppedRestored", "Held", "Backup")]
+    [InlineData("stoppedRunning", "Held", "Backup")]
+    [InlineData("stoppedPublish", "Recovered", "Backup Activate Protect Rollback")]
     [InlineData("staleChallenge", "Recovered", "Backup Activate Protect Rollback")]
     [InlineData("otherGateway", "Recovered", "Backup Activate Protect Rollback")]
     [InlineData("wrongClient", "Recovered", "Backup Activate Protect Rollback")]

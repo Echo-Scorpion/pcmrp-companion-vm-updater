@@ -105,6 +105,12 @@ Once the exact selection has passed all requirements and the operator has issued
 
 Both projects ship a copy of the same protocol source for standalone builds. Before accepting a change, compare the protocol files and cross-test an exercise created by the release console with the VM command line. If the shape changes, introduce a new scope version. Keep old and new desktop checks separate. A signed stable record may differ by channel only in its payload and must preserve all selected artifact fingerprints and installer size.
 
+## Keeping a cold backup intact
+
+The staged host checks the running service first. Only the original recheck immediately after a verified backup may also accept a stopped service. Report `Healthy = false` and `QuiescedImageSha256` only after independently comparing the stopped installation, archived image and complete work to that backup. A stopped reading cannot claim a restore. Verify the stopped state again under the activation lock. An online reading leaves the optional property unset. Later checks, including publication, reject any stopped-original claim.
+
+Keep the site lease until a refused transition is settled. Resume the unchanged original only with evidence that no activation started and the original is intact. Preserve the stopped state for review if the operation, physical image or saved work is uncertain.
+
 ## Current limits
 
 Practice assumes the operator has exclusive control of a fresh local folder. The fixture marker and receipt journal are local files and have no independent authority. Never place these folders in a public checkout or a location writable by unrelated users. The worker never requests an administrator token. The operator console can sign a connected order on Windows. Activating a real service, running a database procedure, updating workstations and publishing still require a separately reviewed site integration.

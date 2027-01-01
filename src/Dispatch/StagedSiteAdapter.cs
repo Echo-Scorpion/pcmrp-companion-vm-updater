@@ -38,9 +38,21 @@ internal sealed class StagedSiteAdapter(IStagedControls controls, TimeProvider t
     {
         var value = await controls.ReadServiceAsync(token);
         Wire.Require(value.ManifestSha256 == manifest && RecoveryPlan.Complete(value.Work)
-            && value.Work.InstanceId == pin.InstanceId && (!healthy || value.Healthy),
+            && value.Work.InstanceId == pin.InstanceId && value.QuiescedImageSha256 is null
+            && (!healthy || value.Healthy),
             "Unexpected service, store or health observation.");
         return value;
+    }
+
+    private async Task<WorkState> RecheckOriginal(CancellationToken token)
+    {
+        var current = await controls.ReadServiceAsync(token);
+        Wire.Require(current.ManifestSha256 == Backup.ManifestSha256 && current.Work == Backup.Work
+            && current.RestoredImageSha256 is null
+            && (current.Healthy ? current.QuiescedImageSha256 is null
+                : current.QuiescedImageSha256 == Backup.ImageSha256),
+            "Expected the unchanged online original or the verified stopped backup.");
+        return current.Work;
     }
 
     private async Task<string> Feed(string expected, CancellationToken token)
@@ -129,8 +141,8 @@ internal sealed class StagedSiteAdapter(IStagedControls controls, TimeProvider t
                 Wire.Require(Backup.Work.InstanceId == pin.InstanceId, "Backup belongs to another store.");
                 return Result(job, step, baseline, Backup);
             case SiteStep.RecheckBaseline:
-                var current = await Service(prior, token);
-                return Result(job, step, await Feed(baseline, token), current.Work);
+                var current = await RecheckOriginal(token);
+                return Result(job, step, await Feed(baseline, token), current);
             case SiteStep.SettleActivation:
                 return await Settlement(job, step, token);
             case SiteStep.Health:
